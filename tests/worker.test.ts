@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { sample } from '../src/google/photos';
 import worker, { SCOPE, isGooglePhotoUrl, seal, unseal, type Env } from '../worker/index';
 
 const env: Env = { GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', SESSION_KEY: btoa('k'.repeat(32)) };
@@ -6,6 +7,18 @@ const O = 'http://localhost:5180';
 const req = (p: string, init?: RequestInit) => new Request(`${O}/api/google${p}`, init);
 const session = async () => `dm_session=${await seal(env, 'dm_session', { token: 'TOK', exp: Date.now() + 1e6 })}`;
 afterEach(() => vi.unstubAllGlobals());
+
+describe('무작위 뽑기', () => {
+  it('겹치지 않게 정한 수만큼 뽑고, 0이면 전부 가져온다', () => {
+    const l = Array.from({ length: 50 }, (_, i) => i);
+    const r = sample(l, 10);
+    expect(new Set(r).size).toBe(10);
+    expect(r.every((x) => l.includes(x))).toBe(true);
+    expect(sample(l, 0)).toEqual(l);
+    expect(sample(l, 99)).toHaveLength(50);
+    expect(l[0]).toBe(0);
+  });
+});
 
 describe('구글 포토 중계', () => {
   it('설정이 없으면 꺼진 상태로 답한다', async () => {

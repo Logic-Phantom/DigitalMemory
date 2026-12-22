@@ -1,4 +1,5 @@
 import { analyzePhoto } from './ai/client';
+import { dayNumber, pickDaily } from './data/daily';
 import { importPhoto } from './data/import';
 import { paintSamples } from './data/samples';
 import { allMemories, deleteMemory, saveMemory } from './data/store';
@@ -7,7 +8,7 @@ import { HEAD_PITCH, HEAD_YAW } from './engine/gaze';
 import { scrollOf, totalScroll } from './engine/layout';
 import { formatDate } from './engine/photo';
 import { World, type FrameInfo } from './engine/world';
-import { createSession, googleLogin, googleLogout, googleStatus, importPicked, waitForPick } from './google/photos';
+import { Expired, createSession, googleLogin, googleLogout, googleStatus, importPicked, waitForPick } from './google/photos';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -32,13 +33,22 @@ function toast(text: string, stay = false) {
 
 // ---------- 목록과 타임라인 ----------
 const vh = () => innerHeight;
+let today = dayNumber();
+/** 방금 추가한 사진은 오늘의 목록에 없더라도 이번에는 보여 준다 */
+const justAdded = new Set<string>();
+function pickShown(): Memory[] {
+  if (!mine.length) return [...samples];
+  const picked = new Set(pickDaily(mine, Number($<HTMLSelectElement>('daily').value), today).map((m) => m.id));
+  return mine.filter((m) => picked.has(m.id) || justAdded.has(m.id));
+}
 function refresh(goto?: string) {
+  if (goto) justAdded.add(goto);
   const cur = goto ?? shown[index]?.id;
   // 내 사진이 하나라도 있으면 예시는 숨긴다
-  shown = (mine.length ? [...mine] : [...samples]).sort((a, b) => a.date - b.date);
+  shown = pickShown().sort((a, b) => a.date - b.date);
   world.setMemories(shown);
   $('spacer').style.height = `${(totalScroll(shown.length) + 1) * 100}vh`;
-  $('introNote').textContent = mine.length ? `기억 ${mine.length}개가 시간 순서대로 놓여 있습니다.` : '지금 보이는 기억 5개는 그림으로 만든 예시입니다. 내 사진을 추가하면 예시는 사라집니다.';
+  $('introNote').textContent = mine.length ? (shown.length < mine.length ? `담아 둔 기억 ${mine.length}개 중 오늘은 ${shown.length}개를 만납니다. 내일은 다른 기억이 나옵니다.` : `기억 ${mine.length}개가 시간 순서대로 놓여 있습니다.`) : '지금 보이는 기억 5개는 그림으로 만든 예시입니다. 내 사진을 추가하면 예시는 사라집니다.';
   const bar = $('bar');
   bar.replaceChildren();
   const fill = document.createElement('i');
@@ -174,6 +184,24 @@ function setMotion(v: string) {
   world.motion = Number(v);
   localStorage.setItem('dm.motion', v);
 }
+
+// ---------- 오늘의 기억 ----------
+const dailySel = $<HTMLSelectElement>('daily');
+dailySel.value = localStorage.getItem('dm.daily') ?? '10';
+dailySel.onchange = () => {
+  localStorage.setItem('dm.daily', dailySel.value);
+  justAdded.clear();
+  refresh();
+};
+/** 켜 둔 채 자정을 넘기면 새 기억으로 바꾼다. 상세 화면을 보거나 사진을 고르는 중에는 기다린다 */
+function checkDay() {
+  if (dayNumber() === today || document.hidden || picking || document.querySelector('dialog[open]')) return;
+  today = dayNumber();
+  justAdded.clear();
+  refresh();
+}
+document.addEventListener('visibilitychange', checkDay);
+setInterval(checkDay, 60_000);
 
 // ---------- 기억 상세 ----------
 let viewing: Memory | null = null;
@@ -315,17 +343,46 @@ async function renderGoogle() {
     void renderGoogle();
   };
   row.append(pick, out);
-  box.replaceChildren(row);
+  const how = el('label', '가져올 사진 ', 'how');
+  const sel = document.createElement('select');
+  sel.id = 'pickLimit';
+  for (const [v, t] of [['0', '고른 사진 전부'], ['5', '고른 것 중 무작위 5장'], ['10', '고른 것 중 무작위 10장'], ['20', '고른 것 중 무작위 20장']]) sel.append(new Option(t, v));
+  sel.value = localStorage.getItem('dm.pickLimit') ?? '0';
+  sel.onchange = () => localStorage.setItem('dm.pickLimit', sel.value);
+  how.append(sel);
+  box.replaceChildren(how, row);
 }
 async function startPick(btn: HTMLButtonElement) {
   // 팝업 차단을 피하려면 클릭 직후에 창을 먼저 열어야 한다
   const win = open('about:blank', '_blank');
   btn.disabled = true;
-  const ctl = (picking = new AbortController());
+  const limit = Number($<HTMLSelectElement>('pickLimit').value);
   try {
     const s = await createSession();
     const uri = `${s.pickerUri}/autoclose`;
     if (win) win.location.href = uri;
+    const p: Pending = { id: s.id, uri, limit };
+    sessionStorage.setItem(PENDING, JSON.stringify(p));
+    await followPick(p);
+  } catch (e) {
+    win?.close();
+    btn.disabled = false;
+    toast((e as Error).message);
+  }
+}
+
+/** 고르기가 끝나길 기다렸다가 가져온다. 새로고침해도 이어서 할 수 있게 진행 중인 선택을 기억해 둔다 */
+interface Pending {
+  id: string;
+  uri: string;
+  limit: number;
+}
+const PENDING = 'dm.pending';
+async function followPick({ id, uri, limit }: Pending) {
+  const ctl = (picking = new AbortController());
+  let keep = false;
+  let first = '';
+  try {
     const a = Object.assign(el('a', '선택 창 다시 열기', 'btn'), { href: uri, target: '_blank' });
     const stop = el('button', '취소', 'btn') as HTMLButtonElement;
     stop.type = 'button';
@@ -333,20 +390,20 @@ async function startPick(btn: HTMLButtonElement) {
     const row = el('div', '', 'row');
     row.append(a, stop);
     $('google').replaceChildren(el('p', '새 창에서 사진을 고르고 완료를 누르면 여기로 들어옵니다.', 'mute'), row);
-    await waitForPick(s.id, ctl.signal);
+    await waitForPick(id, ctl.signal);
     $<HTMLDialogElement>('addDlg').close();
     toast('고른 사진을 받는 중', true);
-    let first = '';
-    const r = await importPicked(s.id, new Set(mine.flatMap((m) => m.sourceId ?? [])), (t) => toast(t, true), (m) => {
+    const r = await importPicked(id, limit, new Set(mine.flatMap((m) => m.sourceId ?? [])), (t) => toast(t, true), (m) => {
       mine.push(m);
       first ||= m.id;
     });
-    if (first) refresh(first);
     toast([`기억 ${r.added}개를 추가했습니다.`, r.skipped && `이미 있는 ${r.skipped}장은 건너뛰었습니다.`, r.videos && `동영상 ${r.videos}개는 제외했습니다.`, r.failed && `${r.failed}장은 실패했습니다.`].filter(Boolean).join(' '));
   } catch (e) {
-    win?.close();
-    if ((e as Error).name !== 'AbortError') toast((e as Error).message);
+    keep = e instanceof Expired;
+    if ((e as Error).name !== 'AbortError') toast((e as Error).message, keep);
   } finally {
+    if (!keep) sessionStorage.removeItem(PENDING);
+    if (first) refresh(first);
     picking = null;
     void renderGoogle();
   }
@@ -372,7 +429,7 @@ async function start() {
   motionSel.onchange = () => setMotion(motionSel.value);
   history.scrollRestoration = 'manual';
   scrollTo(0, 0);
-  if (import.meta.env.DEV) Object.assign(window, { __dm: { world, info: () => info, addFiles, shown: () => shown } });
+  if (import.meta.env.DEV) Object.assign(window, { __dm: { world, info: () => info, addFiles, mine: () => mine, shown: () => shown } });
 
   const fonts = Promise.race([Promise.all(['40px "Nanum Pen Script"'].map((f) => document.fonts.load(f, '가나다 0123'))), new Promise((r) => setTimeout(r, 2500))]).catch(() => {});
   mine = await allMemories().catch(() => {
@@ -383,6 +440,12 @@ async function start() {
   await fonts;
   refresh();
   world.start();
+
+  const pending = sessionStorage.getItem(PENDING);
+  if (pending) {
+    $<HTMLDialogElement>('addDlg').showModal();
+    void followPick(JSON.parse(pending) as Pending);
+  }
 
   const g = new URLSearchParams(location.search).get('google');
   if (g) {

@@ -44,6 +44,7 @@ dialog h3 { margin: 0 0 10px; font-size: 16px; font-weight: 500; }
 .choice { padding: 20px 0; border-bottom: 1px solid var(--line); }
 .choice p { margin: 0 0 12px; }
 .choice input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; padding: 0; border: 0; }
+.how { display: block; margin-bottom: 14px; font-size: 15px; }
 .close { margin-top: 20px; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; }
 .view { width: min(1080px, calc(100vw - 32px)); }

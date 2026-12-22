@@ -1,5 +1,6 @@
 // 사진 분석 전용 스레드. 모델 가중치만 내려받고 사진은 밖으로 보내지 않는다.
-import { RawImage, env, pipeline } from '@huggingface/transformers';
+import { AutoModelForSemanticSegmentation, AutoProcessor, RawImage, env, pipeline } from '@huggingface/transformers';
+import { packMaps } from '../data/maps';
 import type { Memory, Scene3D } from '../data/types';
 import { basicAnalysis, buildLayers, normalize, resample, type Analysis, type Masks } from './pipeline';
 
@@ -24,7 +25,31 @@ const GROUPS: Record<keyof Masks, string[]> = {
 };
 
 type Pipe = (img: RawImage) => Promise<unknown>;
-let models: Promise<{ depth: Pipe; seg: Pipe }> | null = null;
+type Seg = (img: RawImage) => Promise<{ logits: { data: Float32Array; dims: number[] }; id2label: Record<string, string> }>;
+let models: Promise<{ depth: Pipe; seg: Seg }> | null = null;
+
+/**
+ * 150개 항목의 점수를 하늘·물·식물·사람 네 확률로 합친다.
+ * 기본 파이프라인은 모든 항목을 사진 크기로 늘려 매우 느리므로 작은 격자에서 먼저 합친다.
+ */
+function groupLogits(d: Float32Array, px: number, id2label: Record<string, string>): Masks {
+  const out: Masks = { sky: new Float32Array(px), water: new Float32Array(px), plant: new Float32Array(px), person: new Float32Array(px) };
+  const classes = d.length / px;
+  const max = new Float32Array(px).fill(-Infinity);
+  const sum = new Float32Array(px);
+  for (let c = 0; c < classes; c++) for (let i = 0; i < px; i++) if (d[c * px + i]! > max[i]!) max[i] = d[c * px + i]!;
+  for (let c = 0; c < classes; c++) {
+    const names = (id2label[c] ?? '').toLowerCase().split(/[,;]\s*/);
+    const key = (Object.keys(GROUPS) as (keyof Masks)[]).find((k) => names.some((x) => GROUPS[k].includes(x)));
+    for (let i = 0; i < px; i++) {
+      const p = Math.exp(d[c * px + i]! - max[i]!);
+      sum[i]! += p;
+      if (key) out[key][i]! += p;
+    }
+  }
+  for (const m of Object.values(out) as Float32Array[]) for (let i = 0; i < px; i++) m[i]! /= sum[i]!;
+  return out;
+}
 
 async function hasF16(): Promise<boolean> {
   const gpu = (navigator as unknown as { gpu?: { requestAdapter(): Promise<{ features: Set<string> } | null> } }).gpu;
@@ -41,8 +66,14 @@ function load(say: (s: string) => void) {
     const depth = (await hasF16())
       ? await pipeline('depth-estimation', 'onnx-community/depth-anything-v2-small', { device: 'webgpu', dtype: 'fp16', progress_callback }).catch(wasm)
       : await wasm();
-    const seg = await pipeline('image-segmentation', 'Xenova/segformer-b0-finetuned-ade-512-512', { device: 'wasm', dtype: 'q8', progress_callback });
-    return { depth: depth as unknown as Pipe, seg: seg as unknown as Pipe };
+    const id = 'Xenova/segformer-b0-finetuned-ade-512-512';
+    const processor = await AutoProcessor.from_pretrained(id);
+    const model = await AutoModelForSemanticSegmentation.from_pretrained(id, { device: 'wasm', dtype: 'q8', progress_callback });
+    const seg: Seg = async (img) => {
+      const { logits } = (await model(await processor(img))) as { logits: { data: Float32Array; dims: number[] } };
+      return { logits, id2label: (model.config as unknown as { id2label: Record<string, string> }).id2label };
+    };
+    return { depth: depth as unknown as Pipe, seg };
   })().catch((e) => {
     models = null; // 네트워크 오류였다면 다음 사진에서 다시 시도한다
     throw e;
@@ -58,16 +89,11 @@ async function analyze(small: Uint8ClampedArray, w: number, h: number, say: (s: 
   const disp = normalize(resample(d.predicted_depth.data, dims.at(-1)!, dims.at(-2)!, w, h));
   if (disp.some((v) => !Number.isFinite(v))) throw new Error('깊이 결과가 올바르지 않음');
   say('하늘·물·나무·사람을 찾는 중');
-  const segs = (await seg(img)) as { label: string; mask: RawImage }[];
+  const { logits, id2label } = await seg(img);
   const n = w * h;
   const masks: Masks = { sky: new Float32Array(n), water: new Float32Array(n), plant: new Float32Array(n), person: new Float32Array(n) };
-  for (const s of segs) {
-    const names = s.label.toLowerCase().split(/[,;]\s*/);
-    const key = (Object.keys(GROUPS) as (keyof Masks)[]).find((k) => names.some((x) => GROUPS[k].includes(x)));
-    if (!key) continue;
-    const m = resample(s.mask.data, s.mask.width, s.mask.height, w, h);
-    for (let i = 0; i < n; i++) masks[key][i] = Math.max(masks[key][i]!, m[i]! / 255);
-  }
+  const low = groupLogits(logits.data, logits.dims.at(-1)! * logits.dims.at(-2)!, id2label);
+  for (const k of Object.keys(masks) as (keyof Masks)[]) masks[k] = resample(low[k], logits.dims.at(-1)!, logits.dims.at(-2)!, w, h);
   return { disp, masks };
 }
 
@@ -94,7 +120,7 @@ function pickParticle(masks: Uint8Array, tint: number[], date: number): Memory['
 
 const encode = (px: Uint8ClampedArray, w: number, h: number) => {
   const c = new OffscreenCanvas(w, h);
-  c.getContext('2d')!.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
+  c.getContext('2d', { willReadFrequently: true })!.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
   return c.convertToBlob({ type: 'image/webp', quality: 0.86 });
 };
 
@@ -116,9 +142,9 @@ async function handle({ id, photo, date, ai }: JobIn) {
   }
   a ??= basicAnalysis(small.data, small.w, small.h);
   say('층을 나누고 빈 곳을 채우는 중');
-  const { layers, ...rest } = buildLayers(big.data, big.w, big.h, a, small.w, small.h, small.data);
-  const colors = (await Promise.all(layers.map((l) => encode(l, big.w, big.h)))) as Scene3D['colors'];
-  post({ id, scene: { ...rest, colors, quality, particle: pickParticle(rest.masks, rest.tint, date) } });
+  const { layers, depth, alpha, masks, ...rest } = buildLayers(big.data, big.w, big.h, a, small.w, small.h, small.data);
+  const [maps, ...colors] = (await Promise.all([packMaps({ depth, alpha, masks }), ...layers.map((l) => encode(l, big.w, big.h))])) as [Blob, ...Scene3D['colors']];
+  post({ id, scene: { ...rest, maps, colors, quality, particle: pickParticle(masks, rest.tint, date) } });
 }
 
 // 메모리를 아끼려고 한 장씩 차례로 처리한다

@@ -15,12 +15,8 @@ export interface Scene3D {
   dh: number;
   /** 뒤→앞 3개 층의 색(가려졌던 곳은 채워져 있음) */
   colors: [Blob, Blob, Blob];
-  /** RGB = 층별 깊이(0 멀다 ~ 255 가깝다), A = 불빛 */
-  depth: Uint8Array;
-  /** R = 중간 층 알파, G = 앞 층 알파, B = 사람, A = 미사용(255) */
-  alpha: Uint8Array;
-  /** R = 하늘, G = 물, B = 식물, A = 미사용(255) */
-  masks: Uint8Array;
+  /** 깊이·알파·마스크(압축). maps.ts 로 푼다 */
+  maps: Blob;
   pois: Poi[];
   /** 사진 평균색(공기 색) */
   tint: [number, number, number];

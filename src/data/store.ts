@@ -1,4 +1,5 @@
 // 사진과 분석 결과는 이 브라우저의 IndexedDB 에만 저장한다. 서버로 보내지 않는다.
+import { packMaps, type Maps } from './maps';
 import type { Memory } from './types';
 
 let dbp: Promise<IDBDatabase> | null = null;
@@ -24,7 +25,20 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   });
 }
 
-export const allMemories = () => run<Memory[]>('readonly', (s) => s.getAll());
+/** 압축하지 않고 저장하던 0.2 이전 기록을 새 형식으로 바꾼다 */
+async function upgrade(m: Memory): Promise<Memory> {
+  if (m.scene.maps) return m;
+  const { depth, alpha, masks, ...scene } = m.scene as Memory['scene'] & Maps;
+  const next = { ...m, scene: { ...scene, maps: await packMaps({ depth, alpha, masks }) } };
+  await saveMemory(next);
+  return next;
+}
+export async function allMemories(): Promise<Memory[]> {
+  const keys = await run<IDBValidKey[]>('readonly', (s) => s.getAllKeys());
+  const out: Memory[] = [];
+  for (const k of keys) out.push(await upgrade(await run<Memory>('readonly', (s) => s.get(k))));
+  return out;
+}
 export const saveMemory = (m: Memory) => run('readwrite', (s) => s.put(m));
 export const deleteMemory = (id: string) => run('readwrite', (s) => s.delete(id));
 

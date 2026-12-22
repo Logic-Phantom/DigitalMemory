@@ -1,5 +1,6 @@
 // 사진 한 장. 멀리서는 액자 속 평면이고, 다가가면 같은 시점의 광선을 따라 깊이로 펼쳐진다.
 import * as THREE from 'three';
+import { unpackMaps, type Maps } from '../data/maps';
 import type { Memory } from '../data/types';
 import { FAR, FRAME_DIST, NEAR, depthToDist } from './layout';
 import { clamp, rng } from './spring';
@@ -143,12 +144,13 @@ export class Photo {
   static async load(m: Memory, mobile: boolean): Promise<Photo> {
     const s = m.scene;
     const opt: ImageBitmapOptions = mobile ? { resizeWidth: Math.round(s.w * 0.6), resizeHeight: Math.round(s.h * 0.6), resizeQuality: 'high' } : {};
-    const [a, b, c, air] = await Promise.all([...s.colors.map((x) => createImageBitmap(x, opt)), createImageBitmap(m.photo, { resizeWidth: 24, resizeHeight: 24, resizeQuality: 'high' })]);
-    return new Photo(m, [a!, b!, c!], air!, mobile);
+    const [maps, a, b, c, air] = await Promise.all([unpackMaps(s), ...s.colors.map((x) => createImageBitmap(x, opt)), createImageBitmap(m.photo, { resizeWidth: 24, resizeHeight: 24, resizeQuality: 'high' })]);
+    return new Photo(m, maps as Maps, [a, b, c] as ImageBitmap[], air as ImageBitmap, mobile);
   }
 
   private constructor(
     readonly memory: Memory,
+    private maps: Maps,
     bitmaps: ImageBitmap[],
     airBmp: ImageBitmap,
     mobile: boolean,
@@ -163,9 +165,9 @@ export class Photo {
       t.needsUpdate = true;
       return t;
     });
-    const tDepth = data(s.depth, s.dw, s.dh);
-    const tAlpha = data(s.alpha, s.dw, s.dh);
-    const tMask = data(s.masks, s.dw, s.dh);
+    const tDepth = data(maps.depth, s.dw, s.dh);
+    const tAlpha = data(maps.alpha, s.dw, s.dh);
+    const tMask = data(maps.masks, s.dw, s.dh);
     const long = mobile ? 128 : 224;
     const sx = Math.round(this.aspect >= 1 ? long : long * this.aspect);
     const sy = Math.round(this.aspect >= 1 ? long / this.aspect : long);
@@ -291,8 +293,8 @@ export class Photo {
     const p = this.memory.scene.pois[i]!;
     const s = this.memory.scene;
     const o = (Math.min(s.dh - 1, Math.floor(p.v * s.dh)) * s.dw + Math.min(s.dw - 1, Math.floor(p.u * s.dw))) * 4;
-    const layer = s.alpha[o + 1]! > 127 ? 2 : s.alpha[o]! > 127 ? 1 : 0;
-    const d = depthToDist(s.depth[o + layer]! / 255);
+    const layer = this.maps.alpha[o + 1]! > 127 ? 2 : this.maps.alpha[o]! > 127 ? 1 : 0;
+    const d = depthToDist(this.maps.depth[o + layer]! / 255);
     return out.set((p.u - 0.5) * 2 * this.tan * this.aspect, (0.5 - p.v) * 2 * this.tan, -1).multiplyScalar(d);
   }
 

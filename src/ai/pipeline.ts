@@ -1,5 +1,6 @@
 // 사진 + 깊이 + 분할 마스크 → 걸어 들어갈 수 있는 3개 층. DOM 에 의존하지 않는 순수 계산.
 import { clamp, smoothstep } from '../engine/spring';
+import type { Maps } from '../data/maps';
 import type { Poi, Scene3D } from '../data/types';
 
 export interface Masks {
@@ -14,7 +15,7 @@ export interface Analysis {
   masks: Masks;
 }
 export type LayerPixels = [Uint8ClampedArray, Uint8ClampedArray, Uint8ClampedArray];
-export type Built = Omit<Scene3D, 'colors' | 'quality' | 'particle'> & { layers: LayerPixels };
+export type Built = Omit<Scene3D, 'colors' | 'quality' | 'particle' | 'maps'> & Maps & { layers: LayerPixels };
 
 export function luminance(rgba: Uint8ClampedArray, n: number): Float32Array {
   const g = new Float32Array(n);
@@ -350,14 +351,16 @@ export function buildLayers(rgba: Uint8ClampedArray, w: number, h: number, a: An
   const colorOf = (known: Float32Array): Uint8ClampedArray => {
     const out = new Uint8ClampedArray(rgba);
     if (!known.some((k) => k > 0)) return out;
+    // 채운 색은 어차피 흐릿하므로 작은 그림에서 계산하고, 알려진 픽셀은 원본을 그대로 쓴다
+    const f = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) f[i * 3 + j] = small[i * 4 + j]!;
+    fillHoles(f, known, dw, dh, 3);
     const k = resample(known, dw, dh, w, h);
-    const f = new Float32Array(N * 3);
-    for (let i = 0; i < N; i++) {
-      k[i] = k[i]! > 0.98 ? 1 : k[i]! < 0.5 ? 0 : k[i]!;
-      for (let j = 0; j < 3; j++) f[i * 3 + j] = rgba[i * 4 + j]!;
+    const channel = (j: number) => resample(Float32Array.from({ length: n }, (_, i) => f[i * 3 + j]!), dw, dh, w, h);
+    for (let j = 0; j < 3; j++) {
+      const c = channel(j);
+      for (let i = 0; i < N; i++) if (k[i]! < 0.98) out[i * 4 + j] = rgba[i * 4 + j]! * (k[i]! < 0.5 ? 0 : k[i]!) + c[i]! * (1 - (k[i]! < 0.5 ? 0 : k[i]!));
     }
-    fillHoles(f, k, w, h, 3);
-    for (let i = 0; i < N; i++) for (let j = 0; j < 3; j++) out[i * 4 + j] = f[i * 3 + j]!;
     return out;
   };
 

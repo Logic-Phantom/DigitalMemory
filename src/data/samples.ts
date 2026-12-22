@@ -1,5 +1,6 @@
 // 내 사진이 없을 때 보여 주는 예시. 그림이라서 층·마스크·깊이를 정확히 알고 있다.
 import { rng } from '../engine/spring';
+import { packMaps } from './maps';
 import type { Memory, Poi, Scene3D } from './types';
 
 type Kind = 'sky' | 'water' | 'plant' | 'land';
@@ -254,7 +255,7 @@ async function paint(s: Spec, seed: number): Promise<Memory> {
   const date = new Date(s.date).getTime();
   return {
     id: `sample-${seed}`, date, title: s.title, story: s.story, source: 'sample', photo: await blob(full),
-    scene: { w: W, h: H, dw: DW, dh: DH, colors: (await Promise.all(layers.map(([c]) => blob(c)))) as Scene3D['colors'], depth, alpha, masks, pois: s.pois, tint: [px[0]! / 255, px[1]! / 255, px[2]! / 255], particle: s.particle, quality: 'ai' },
+    scene: { w: W, h: H, dw: DW, dh: DH, colors: (await Promise.all(layers.map(([c]) => blob(c)))) as Scene3D['colors'], maps: await packMaps({ depth, alpha, masks }), pois: s.pois, tint: [px[0]! / 255, px[1]! / 255, px[2]! / 255], particle: s.particle, quality: 'ai' },
   };
 }
 
