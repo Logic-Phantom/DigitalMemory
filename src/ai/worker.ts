@@ -80,8 +80,22 @@ function load(say: (s: string) => void) {
   }));
 }
 
+/** 휴대폰 통신처럼 모델을 받다 끊기는 일이 있어 잠시 쉬고 두 번까지 다시 받는다 */
+async function loadRetry(say: (s: string) => void) {
+  for (let i = 1; ; i++) {
+    try {
+      return await load(say);
+    } catch (e) {
+      if (i === 3) throw e;
+      console.warn('[digital-memory] 모델 불러오기 실패, 다시 시도', e);
+      say('연결이 끊겨 AI 모델을 다시 받는 중');
+      await new Promise((r) => setTimeout(r, i * 2000));
+    }
+  }
+}
+
 async function analyze(small: Uint8ClampedArray, w: number, h: number, say: (s: string) => void): Promise<Analysis> {
-  const { depth, seg } = await load(say);
+  const { depth, seg } = await loadRetry(say);
   const img = new RawImage(new Uint8ClampedArray(small), w, h, 4).rgb();
   say('깊이를 재는 중');
   const d = (await depth(img)) as { predicted_depth: { data: Float32Array; dims: number[] } };
