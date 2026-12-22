@@ -1,6 +1,6 @@
 // 사진 한 장. 멀리서는 액자 속 평면이고, 다가가면 같은 시점의 광선을 따라 깊이로 펼쳐진다.
 import * as THREE from 'three';
-import { unpackMaps, type Maps } from '../data/maps';
+import { smoothDepth, unpackMaps, type Maps } from '../data/maps';
 import type { Memory } from '../data/types';
 import { FAR, FRAME_DIST, NEAR, depthToDist } from './layout';
 import { clamp, rng } from './spring';
@@ -83,7 +83,7 @@ void main(){
   vec2 e = min(st, 1. - st);
   float f = max(.0008, uOpen * .11);
   alpha *= smoothstep(0., f, e.x) * smoothstep(0., f, e.y);
-  if (uLayer > 0) alpha *= mix(1., smoothstep(.35, 2.6, vDist), uOpen);  // 스쳐 지나가는 것은 부드럽게 사라진다
+  if (uLayer > 0) alpha *= mix(1., smoothstep(.9, 3.4, vDist), uOpen);  // 스쳐 지나가는 것은 부드럽게 사라진다
   gl_FragColor = vec4(col, alpha * uFade);
   if (gl_FragColor.a < .004) discard;
   #include <colorspace_fragment>
@@ -145,7 +145,7 @@ export class Photo {
     const s = m.scene;
     const opt: ImageBitmapOptions = mobile ? { resizeWidth: Math.round(s.w * 0.6), resizeHeight: Math.round(s.h * 0.6), resizeQuality: 'high' } : {};
     const [maps, a, b, c, air] = await Promise.all([unpackMaps(s), ...s.colors.map((x) => createImageBitmap(x, opt)), createImageBitmap(m.photo, { resizeWidth: 24, resizeHeight: 24, resizeQuality: 'high' })]);
-    return new Photo(m, maps as Maps, [a, b, c] as ImageBitmap[], air as ImageBitmap, mobile);
+    return new Photo(m, smoothDepth(maps as Maps, s.dw, s.dh), [a, b, c] as ImageBitmap[], air as ImageBitmap, mobile);
   }
 
   private constructor(
