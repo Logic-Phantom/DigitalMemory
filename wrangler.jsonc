@@ -1,0 +1,12 @@
+// Digital Memory — 정적 사이트 + 구글 포토 중계 Worker
+// 비밀 값(GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_KEY)은 `wrangler secret put` 으로만 넣는다.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "digital-memory",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+}

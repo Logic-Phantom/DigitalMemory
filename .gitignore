@@ -1,0 +1,22 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+*.log
+.claude/
+
+# 개인 사진은 절대 올리지 않는다 (공개 저장소)
+private-photos/
+*.jpg
+*.jpeg
+*.heic
+*.heif
+*.mp4
+*.mov
+!docs/preview.jpg
+client_secret*.json

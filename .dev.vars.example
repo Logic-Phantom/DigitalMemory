@@ -1,0 +1,5 @@
+# 이 파일을 .dev.vars 로 복사해서 채운다. .dev.vars 는 커밋되지 않는다.
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# 32바이트 무작위 값(base64). `npm run setup:google` 이 자동으로 만든다.
+SESSION_KEY=
