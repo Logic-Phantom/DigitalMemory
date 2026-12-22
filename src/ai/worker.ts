@@ -2,6 +2,7 @@
 import { AutoModelForSemanticSegmentation, AutoProcessor, RawImage, env, pipeline } from '@huggingface/transformers';
 import { packMaps } from '../data/maps';
 import type { Memory, Scene3D } from '../data/types';
+import { hostedFetch } from './hosted';
 import { basicAnalysis, buildLayers, normalize, resample, type Analysis, type Masks } from './pipeline';
 
 export interface JobIn {
@@ -13,6 +14,12 @@ export interface JobIn {
 export type JobOut = { id: number; progress: string } | { id: number; scene: Scene3D } | { id: number; error: string };
 
 env.allowLocalModels = false;
+if (import.meta.env.PROD) {
+  // Hugging Face 가 *.workers.dev 의 요청을 막아 배포본은 함께 올린 모델을 쓴다
+  env.remoteHost = `${location.origin}/models/`;
+  env.remotePathTemplate = '{model}/';
+  env.fetch = hostedFetch(env.remoteHost);
+}
 const COLOR_MAX = 1280;
 const DATA_MAX = 640;
 const post = (m: JobOut) => (self as unknown as Worker).postMessage(m);

@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "setup:google": "node scripts/setup-google.mjs",
-    "deploy": "npm run build && wrangler deploy"
+    "models": "node scripts/fetch-models.mjs",
+    "deploy": "npm run models && npm run build && wrangler deploy"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.3.2",
