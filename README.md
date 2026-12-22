@@ -9,6 +9,8 @@
 - 시선은 눈, 머리, 몸 순서로 따라가고 사진 속 사람과 밝은 곳을 차례로 봅니다.
 - **사진은 서버에 저장하지 않습니다.** 사진과 분석 결과는 이 브라우저(IndexedDB)에만 남습니다.
 
+바로 열기(휴대폰 가능): https://digital-memory.dlacoaud96.workers.dev
+
 ## 실행
 
 Node 22.13 이상이 필요합니다.
@@ -85,9 +87,9 @@ docs/       설계 검토와 바꾼 수치
 
 구글 OAuth 흐름은 같은 작업실의 Rang 프로젝트(state + PKCE)를 따랐고, 배포 구성(`wrangler.jsonc`)도 다른 프로젝트와 맞췄습니다.
 
-## 배포 (아직 하지 않음)
+## 배포
 
-Cloudflare Workers 에 올릴 수 있게 되어 있습니다. `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_KEY` 를 `npx wrangler secret put` 으로 넣고, 구글 콘솔에 배포 주소의 `/api/google/callback` 을 추가한 뒤 실행합니다.
+Cloudflare Workers 에 올려 두었습니다. 고친 뒤 다시 올릴 때는 아래 명령만 실행하면 됩니다. 처음 올릴 때는 `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_KEY` 를 `npx wrangler secret put` 으로 넣고, 구글 콘솔에 배포 주소의 `/api/google/callback` 을 추가한 뒤 실행합니다.
 
 ```powershell
 npm run deploy
@@ -105,6 +107,7 @@ npm run build
 ## 작업 내역
 
 ### 2026-12-22 · 0.2.1
+- Cloudflare Workers 에 첫 배포
 - 휴대폰에서 '보기'와 '흔들림'을 바꿀 수 있는 설정 패널 추가, 상단 버튼 재배치
 - 주소창이 접히고 펴지거나 화면을 돌려도 보던 기억에 그대로 머물도록 수정
 - 사진을 분석하는 동안 휴대폰 화면이 꺼지지 않게 함
