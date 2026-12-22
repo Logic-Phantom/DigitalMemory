@@ -32,7 +32,7 @@ function toast(text: string, stay = false) {
 }
 
 // ---------- 목록과 타임라인 ----------
-const vh = () => innerHeight;
+const vh = () => $('lvh').offsetHeight || innerHeight;
 let today = dayNumber();
 /** 방금 추가한 사진은 오늘의 목록에 없더라도 이번에는 보여 준다 */
 const justAdded = new Set<string>();
@@ -85,6 +85,7 @@ function go(i: number) {
   // 액자가 보이는 몇 걸음 앞에서 시작해 직접 걸어 들어가게 한다
   const v = scrollOf(i) - (i ? 0.42 : 0.3);
   scrollTo(0, v * vh());
+  scrollV = v;
   world.teleport(v);
 }
 
@@ -94,7 +95,7 @@ function setPlay(on: boolean) {
   playing = on;
   $('play').textContent = on ? '멈춤' : '걷기 재생';
 }
-const maxScroll = () => document.documentElement.scrollHeight - vh();
+const maxScroll = () => document.documentElement.scrollHeight - innerHeight;
 let playPos = 0;
 $('play').onclick = () => {
   setPlay(!playing);
@@ -106,6 +107,16 @@ $('play').onclick = () => {
 };
 addEventListener('wheel', () => setPlay(false), { passive: true });
 addEventListener('touchstart', () => setPlay(false), { passive: true });
+
+// 휴대폰을 돌려 화면 높이가 바뀌어도 보던 기억에 그대로 머문다
+let viewH = vh();
+let scrollV = 0;
+addEventListener('resize', () => {
+  if (vh() === viewH) return;
+  viewH = vh();
+  scrollTo(0, scrollV * viewH);
+  playPos = scrollY;
+});
 
 let lastT = performance.now();
 function onFrame(f: FrameInfo) {
@@ -119,6 +130,7 @@ function onFrame(f: FrameInfo) {
     if (playPos >= maxScroll() - 2) setPlay(false);
   }
   const v = scrollY / vh();
+  if (vh() === viewH) scrollV = v;
   $('intro').style.opacity = String(Math.max(0, 1 - v * 3.5));
   $('now').style.opacity = v < 0.25 ? '0' : '1';
   const fill = $('fill');
@@ -175,6 +187,34 @@ if (matchMedia('(pointer: coarse)').matches && 'DeviceOrientationEvent' in windo
     });
     b.hidden = true;
   };
+}
+
+// ---------- 휴대폰의 설정 패널 ----------
+function setOpts(on: boolean) {
+  $('opts').classList.toggle('open', on);
+  $('optBtn').setAttribute('aria-expanded', String(on));
+}
+$('optBtn').onclick = () => setOpts(!$('opts').classList.contains('open'));
+canvas.addEventListener('pointerdown', () => setOpts(false));
+
+// ---------- 저장하는 동안 화면이 꺼지지 않게 ----------
+let working = 0;
+let lock: WakeLockSentinel | null = null;
+async function keepAwake() {
+  if (working && !document.hidden && 'wakeLock' in navigator) lock ??= await navigator.wakeLock.request('screen').catch(() => null);
+  lock?.addEventListener('release', () => (lock = null), { once: true });
+  if (!working) void lock?.release();
+}
+document.addEventListener('visibilitychange', () => void keepAwake());
+async function awake<T>(job: Promise<T>): Promise<T> {
+  working++;
+  void keepAwake();
+  try {
+    return await job;
+  } finally {
+    working--;
+    void keepAwake();
+  }
 }
 
 // ---------- 흔들림 세기 ----------
@@ -281,7 +321,7 @@ async function addFiles(files: File[]) {
   let error = '';
   for (const [i, f] of imgs.entries()) {
     try {
-      const m = await importPhoto(f, { source: 'file', say: (s) => toast(`${i + 1}/${imgs.length} · ${s}`, true) });
+      const m = await awake(importPhoto(f, { source: 'file', say: (s) => toast(`${i + 1}/${imgs.length} · ${s}`, true) }));
       mine.push(m);
       first ||= m.id;
       ok++;
@@ -393,10 +433,10 @@ async function followPick({ id, uri, limit }: Pending) {
     await waitForPick(id, ctl.signal);
     $<HTMLDialogElement>('addDlg').close();
     toast('고른 사진을 받는 중', true);
-    const r = await importPicked(id, limit, new Set(mine.flatMap((m) => m.sourceId ?? [])), (t) => toast(t, true), (m) => {
+    const r = await awake(importPicked(id, limit, new Set(mine.flatMap((m) => m.sourceId ?? [])), (t) => toast(t, true), (m) => {
       mine.push(m);
       first ||= m.id;
-    });
+    }));
     toast([`기억 ${r.added}개를 추가했습니다.`, r.skipped && `이미 있는 ${r.skipped}장은 건너뛰었습니다.`, r.videos && `동영상 ${r.videos}개는 제외했습니다.`, r.failed && `${r.failed}장은 실패했습니다.`].filter(Boolean).join(' '));
   } catch (e) {
     keep = e instanceof Expired;

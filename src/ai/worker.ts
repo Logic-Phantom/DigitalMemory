@@ -121,7 +121,8 @@ function pickParticle(masks: Uint8Array, tint: number[], date: number): Memory['
 const encode = (px: Uint8ClampedArray, w: number, h: number) => {
   const c = new OffscreenCanvas(w, h);
   c.getContext('2d', { willReadFrequently: true })!.putImageData(new ImageData(px as Uint8ClampedArray<ArrayBuffer>, w, h), 0, 0);
-  return c.convertToBlob({ type: 'image/webp', quality: 0.86 });
+  // 아이폰 사파리는 webp 로 못 만들고 용량이 큰 png 를 돌려준다. 층 색은 불투명하므로 jpeg 로 대신한다
+  return c.convertToBlob({ type: 'image/webp', quality: 0.86 }).then((b) => (b.type === 'image/webp' ? b : c.convertToBlob({ type: 'image/jpeg', quality: 0.88 })));
 };
 
 async function handle({ id, photo, date, ai }: JobIn) {

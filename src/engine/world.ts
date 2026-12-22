@@ -39,6 +39,7 @@ export class World {
   private time = 0;
   private fov = 60;
   private ratio: number;
+  private size = { w: 0, h: 0 };
   private slow = 0;
   private fast = 0;
   readonly mobile = matchMedia('(pointer: coarse)').matches;
@@ -74,8 +75,11 @@ export class World {
   }
 
   private resize() {
-    const w = innerWidth;
-    const h = innerHeight;
+    // 주소창이 접히고 펴지는 것에 흔들리지 않는 캔버스 크기를 쓴다
+    const w = this.renderer.domElement.clientWidth || innerWidth;
+    const h = this.renderer.domElement.clientHeight || innerHeight;
+    if (w === this.size.w && h === this.size.h) return;
+    this.size = { w, h };
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.fov = baseFov(w / h);
