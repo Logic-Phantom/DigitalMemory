@@ -16,8 +16,8 @@ export interface Pixels {
   height: number;
 }
 export interface Shot {
-  /** side = 그 방향 하나, rest = 남은 곳 전부를 펼친 그림으로 */
-  job: 'side' | 'rest';
+  /** up, down, side = 그 방향 하나, rest = 남은 곳 전부를 펼친 그림으로 */
+  job: 'up' | 'down' | 'side' | 'rest';
   yaw: number;
   pitch: number;
   /** 화면 반쪽의 tan */
@@ -29,16 +29,28 @@ export function spreadOf(ratio: number): { x: number; y: number } {
   const t = Math.tan(LONG / 2);
   return ratio >= 1 ? { x: t, y: t / ratio } : { x: t * ratio, y: t };
 }
-/** 원본 양옆, 그 너머, 남은 곳 전부, 그리고 뒤를 한 번 더 또렷하게 */
+/**
+ * 원본의 위와 아래, 양옆, 그 너머, 남은 곳 전부, 그리고 뒤를 한 번 더 또렷하게.
+ * 위아래를 먼저 그려야 머리 위와 발밑이 왼쪽, 오른쪽 그림의 조각으로 갈라지지 않는다.
+ */
 export function plan(ratio: number): Shot[] {
   const half = Math.atan(spreadOf(ratio).x) / RAD;
   // 원본이 화면에 넉넉히 걸려야 모델이 이어 그린다. 세로 사진은 폭이 좁아 더 조금씩 넓힌다
   const a = ratio >= 1 ? 48 : half + 6;
   const side = (deg: number): Shot => ({ job: 'side', yaw: deg * RAD, pitch: 0, tan: 1 });
-  return [side(a), side(-a), side(98), side(-98), { job: 'rest', yaw: Math.PI, pitch: 0, tan: 0 }, side(180)];
+  const tilt = (job: 'up' | 'down'): Shot => ({ job, yaw: 0, pitch: ((job === 'up' ? 1 : -1) * Math.PI) / 4, tan: 1 });
+  return [tilt('up'), tilt('down'), side(a), side(-a), side(98), side(-98), { job: 'rest', yaw: Math.PI, pitch: 0, tan: 0 }, side(180)];
 }
-/** 오래 걸리는 계산 사이에 화면이 멈추지 않게 한 번씩 쉰다 */
-const breathe = () => new Promise<void>((ok) => setTimeout(ok));
+/** 오래 걸리는 계산 사이에 화면이 멈추지 않게 한 번씩 쉰다. setTimeout 은 다른 탭을 보는 동안 1초씩 늦어져 쓰지 않는다 */
+const breathe = () =>
+  new Promise<void>((ok) => {
+    const c = new MessageChannel();
+    c.port1.onmessage = () => {
+      c.port1.close();
+      ok();
+    };
+    c.port2.postMessage(0);
+  });
 
 export class Surround {
   readonly rgba = new Uint8ClampedArray(PANO_W * PANO_H * 4).fill(255);
@@ -178,21 +190,53 @@ export class Surround {
   }
 }
 
-/** 모델이 전체 색을 조금 바꿔 그렸으면 원래 있던 부분의 색에 맞춘다 */
+/**
+ * 이음매의 색 차이를 새 그림 안쪽으로 서서히 풀어 준다. 겹치는 곳에서 원래 그림과의 차이를 거칠게 재고,
+ * 그 차이를 빈 곳까지 부드럽게 번지게 해 더한다. 무늬는 그대로 두고 넓은 색만 맞춘다.
+ */
 export function matchTone(out: Pixels, ref: Pixels, have: Uint8Array) {
-  const [a, b] = [[0, 0, 0], [0, 0, 0]];
+  const gh = 32;
+  const gw = Math.round((gh * ref.width) / ref.height);
+  const cell = ref.height / gh;
+  const diff = new Float32Array(gw * gh * 3);
+  const m = new Float32Array(gw * gh);
   const [kx, ky] = [out.width / ref.width, out.height / ref.height];
-  let n = 0;
-  for (let j = 0; j < ref.height; j += 3) for (let i = 0; i < ref.width; i += 3) {
-    if (!have[j * ref.width + i]) continue;
-    const p = (Math.floor((j + 0.5) * ky) * out.width + Math.floor((i + 0.5) * kx)) * 4;
-    const q = (j * ref.width + i) * 4;
-    for (let c = 0; c < 3; c++) (a[c]! += out.data[p + c]!), (b[c]! += ref.data[q + c]!);
-    n++;
+  for (let g = 0; g < gw * gh; g++) {
+    const [gx, gy] = [g % gw, Math.floor(g / gw)];
+    const sum = [0, 0, 0];
+    let n = 0;
+    for (let j = Math.floor(gy * cell); j < (gy + 1) * cell; j++) for (let i = Math.floor(gx * cell); i < (gx + 1) * cell; i++) {
+      if (!have[j * ref.width + i]) continue;
+      const p = (Math.floor((j + 0.5) * ky) * out.width + Math.floor((i + 0.5) * kx)) * 4;
+      const q = (j * ref.width + i) * 4;
+      for (let c = 0; c < 3; c++) sum[c]! += ref.data[q + c]! - out.data[p + c]!;
+      n++;
+    }
+    // 귀퉁이만 걸친 칸은 믿지 않는다
+    if (n < (cell * cell) / 2) continue;
+    m[g] = 1;
+    // 물체가 다르게 그려진 곳의 큰 차이가 얼룩으로 번지지 않게 한다
+    for (let c = 0; c < 3; c++) diff[g * 3 + c] = clamp(sum[c]! / n, -45, 45);
   }
-  if (n < 50) return;
-  const g = a.map((v, c) => clamp(b[c]! / Math.max(1, v), 0.85, 1.18));
-  for (let i = 0; i < out.data.length; i += 4) for (let c = 0; c < 3; c++) out.data[i + c] = out.data[i + c]! * g[c]!;
+  if (!m.some((v) => v)) return;
+  const full = spread(diff, m, gw, gh);
+  for (let y = 0; y < out.height; y++) {
+    const py = clamp(((y + 0.5) / out.height) * gh - 0.5, 0, gh - 1);
+    const y0 = Math.floor(py);
+    const y1 = Math.min(gh - 1, y0 + 1);
+    const fy = py - y0;
+    for (let x = 0; x < out.width; x++) {
+      const px = clamp(((x + 0.5) / out.width) * gw - 0.5, 0, gw - 1);
+      const x0 = Math.floor(px);
+      const x1 = Math.min(gw - 1, x0 + 1);
+      const fx = px - x0;
+      const o = (y * out.width + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        const d = (full[(y0 * gw + x0) * 3 + c]! * (1 - fx) + full[(y0 * gw + x1) * 3 + c]! * fx) * (1 - fy) + (full[(y1 * gw + x0) * 3 + c]! * (1 - fx) + full[(y1 * gw + x1) * 3 + c]! * fx) * fy;
+        out.data[o + c] = out.data[o + c]! + d;
+      }
+    }
+  }
 }
 
 function pack(rgb: Float32Array, width: number, height: number): Pixels {
