@@ -362,3 +362,7 @@ details summary { cursor: pointer; min-height: 34px; align-content: center; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 
 @media (pointer: coarse) { .dropbox .mute { display: none; } }
+
+/* 문을 지나 막 들어온 순간 */
+.arrive::after { content: ''; position: fixed; inset: 0; z-index: 60; background: #fdfdfc; pointer-events: none; animation: arrive 1.1s .15s ease-out both; }
+@keyframes arrive { to { opacity: 0; visibility: hidden; } }

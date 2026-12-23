@@ -1,0 +1,84 @@
+/* 암호 화면. 흰 벽의 문 앞에 서 있다가, 암호가 맞으면 문이 열리고 전시실로 걸어 들어간다.
+   색, 글꼴, 버튼은 앱과 같은 것을 쓴다. 움직임은 body.open 하나로 시작한다(door.html) */
+@import '@fontsource/gowun-batang/400.css';
+@import '@fontsource/ibm-plex-sans-kr/400.css';
+@import '@fontsource/ibm-plex-sans-kr/500.css';
+@import './style.css';
+.door { display: flex; flex-direction: column; min-height: 100dvh; padding-bottom: 0; }
+.door .top { flex: none; position: relative; }
+.d-front {
+  --paper: #fafafa; --raise: #fff; --ink: #18191b; --mute: #5d6065; --line: #cfd2d5; --warn: #9a3d1e; color-scheme: light; color: var(--ink);
+  --dh: min(calc(100dvh - var(--head) - 150px), 640px); --dw: calc(var(--dh) * .66); --cx: calc(50% - 190px); --base: 78px;
+  position: relative; flex: 1; min-height: 540px; overflow: hidden; background: #e9eaea;
+}
+.d-scene, .d-wall, .d-floor, .d-shine, .d-light { position: absolute; }
+.d-scene { inset: 0; transform-origin: var(--cx) calc(100% - var(--base) - var(--dh) * .5); }
+/* 벽: 위에서 비추는 조명 두 개와 미장한 결 */
+.d-wall { inset: 0 0 var(--base); background:
+  radial-gradient(ellipse calc(var(--dw) * 1.15) 72% at var(--cx) -4%, rgb(255 255 255 / .95), transparent 72%),
+  radial-gradient(ellipse 420px 66% at calc(var(--cx) + var(--dw) * .5 + 230px) -6%, rgb(255 253 248 / .8), transparent 72%),
+  linear-gradient(#dfe1e2, #e6e7e7 60%, #d6d8d9); }
+.d-wall::after { content: ''; position: absolute; inset: 0; opacity: .16; mix-blend-mode: multiply; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='320'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.55 .5' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.6 -.55'/%3E%3C/filter%3E%3Crect width='320' height='320' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.d-wall::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 13px; background: linear-gradient(#fbfbfb, #e3e4e5); box-shadow: 0 -1px 0 #c3c6c8, 0 -2px 3px rgb(30 34 38 / .1); }
+.d-floor { left: 0; right: 0; bottom: 0; height: var(--base); background: linear-gradient(rgb(60 66 72 / .34), transparent 16%), linear-gradient(90deg, transparent, rgb(255 255 255 / .55) var(--cx), transparent), linear-gradient(#cdcfd0, #e2e3e3); }
+/* 바닥에 비친 문 */
+.d-shine { left: var(--cx); bottom: 0; width: var(--dw); height: var(--base); transform: translateX(-50%); background: linear-gradient(rgb(255 255 255 / .7), transparent 85%); filter: blur(5px); }
+/* 문틀 */
+.d-frame { position: absolute; left: var(--cx); bottom: var(--base); width: calc(var(--dw) + 40px); height: calc(var(--dh) + 20px); transform: translateX(-50%); padding: 20px 20px 0; background: linear-gradient(90deg, #dcdedf, #fdfdfd 5px, #f1f2f2 14px, #c9cccd 20px, transparent 20px calc(100% - 20px), #dfe1e1 calc(100% - 20px), #fdfdfd calc(100% - 13px), #eceded calc(100% - 4px), #c4c7c9), linear-gradient(#fefefe, #f0f1f1 14px, #b9bdbf 20px); box-shadow: 0 0 0 1px rgb(60 66 72 / .2), 0 2px 5px rgb(30 34 38 / .22), 0 16px 38px rgb(30 34 38 / .2); }
+.d-way { position: relative; width: 100%; height: 100%; overflow: hidden; perspective: 1500px; perspective-origin: 50% 46%; background: #fff; }
+/* 문 안의 전시실 */
+.d-room { position: absolute; inset: 0; overflow: hidden; perspective: 420px; perspective-origin: 50% 46%; background: linear-gradient(#e9ebec, #f7f8f8 50%, #efefee); }
+.d-lights, .d-ground { position: absolute; left: -90%; right: -90%; height: 130%; }
+.d-lights { top: 0; transform-origin: top; transform: rotateX(-78deg); background: repeating-linear-gradient(90deg, #a4a8ab 0 2px, #d8dbdc 3px, #eceeee 14px, transparent 15px 165px, #eceeee 166px, #d8dbdc 177px, #a4a8ab 178px 180px), repeating-linear-gradient(#a4a8ab 0 2px, #d8dbdc 3px, #eceeee 12px, #fefefd 13px 147px, #eceeee 148px, #d8dbdc 157px, #a4a8ab 158px 160px); border-bottom: 3px solid #a9acb0; }
+.d-ground { bottom: 0; transform-origin: bottom; transform: rotateX(78deg); background: repeating-linear-gradient(90deg, #dcdedf 0 2px, transparent 2px 180px), repeating-linear-gradient(#dcdedf 0 2px, #f4f4f3 2px 160px); border-top: 3px solid #a9acb0; }
+.d-art { position: absolute; top: 40.5%; width: 21%; aspect-ratio: 4 / 3; border: 2px solid #2b2c2e; outline: 4px solid #fff; outline-offset: -6px; box-shadow: 0 5px 9px rgb(30 34 38 / .28); }
+.d-art.a { left: 9%; background: linear-gradient(#9fb9cf, #dbe3e6 52%, #7f9184 54%, #5e7466); }
+.d-art.b { left: 39.5%; background: linear-gradient(#e6c9a4, #f0dfc7 45%, #a08a72 47%, #6d6154); }
+.d-art.c { right: 9%; background: linear-gradient(#b8c4cb, #e9ecec 40%, #8aa3b0 42%, #55727f); }
+/* 흰 문짝. 홈을 판 판 두 개와 세로 손잡이 */
+.d-leaf { position: absolute; top: 0; bottom: 0; width: 50%; background: linear-gradient(#fbfbfb, #f3f4f4 55%, #e7e8e9); }
+.d-leaf.l { left: 0; transform-origin: left; box-shadow: inset -1px 0 0 #aeb2b5, inset -3px 0 3px rgb(30 34 38 / .1), inset 3px 0 5px rgb(30 34 38 / .14), inset 0 5px 7px rgb(30 34 38 / .16); }
+.d-leaf.r { right: 0; transform-origin: right; box-shadow: inset 1px 0 0 #fff, inset 2px 0 2px rgb(30 34 38 / .12), inset -3px 0 5px rgb(30 34 38 / .14), inset 0 5px 7px rgb(30 34 38 / .16); }
+/* 열릴 때 빛에서 돌아서며 어두워진다 */
+.d-leaf::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #6f767c, #a5abaf); opacity: 0; }
+.d-leaf.r::after { transform: scaleX(-1); }
+.d-leaf i { position: absolute; left: 15%; right: 15%; border-radius: 1px; background: linear-gradient(#f4f5f5, #fafafa); box-shadow: inset 0 0 0 1px rgb(70 76 82 / .16), inset 2px 3px 4px rgb(30 34 38 / .2), inset -2px -2px 2px #fff, 0 0 0 5px #f8f8f8, 0 0 0 6px rgb(70 76 82 / .13), 1px 2px 3px 5px rgb(30 34 38 / .1); }
+.d-leaf i:nth-child(1) { top: 6%; height: 50%; }
+.d-leaf i:nth-child(2) { top: 64%; height: 29%; }
+.d-leaf b { position: absolute; top: 42%; height: 21%; width: 9px; border-radius: 5px; background: linear-gradient(90deg, #6d5638, #d9bd90 34%, #f4e6cc 46%, #a9875a 66%, #5e4a30); box-shadow: 5px 7px 7px rgb(30 34 38 / .3), 0 0 1px rgb(30 34 38 / .6); }
+.d-leaf.l b { right: 13px; }
+.d-leaf.r b { left: 13px; }
+/* 문 옆 벽에 붙은 암호판 */
+.d-panel { position: absolute; z-index: 2; left: calc(var(--cx) + var(--dw) * .5 + 62px); bottom: calc(var(--base) + var(--dh) * .24); width: 330px; display: grid; gap: 12px; padding: 24px 24px 22px; border-radius: 4px; background: linear-gradient(#fff, #f8f8f8); box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgb(60 66 72 / .13), 0 2px 3px rgb(30 34 38 / .2), 0 14px 28px rgb(30 34 38 / .17); }
+.d-panel h1 { font-size: 20px; line-height: 1.4; padding-right: 22px; }
+.d-panel p { font-size: 14px; }
+.d-panel .btn { min-height: 44px; }
+.d-panel #note:empty { display: none; }
+.d-lamp { position: absolute; top: 22px; right: 22px; width: 9px; height: 9px; border-radius: 50%; background: #b98d4d; box-shadow: inset 0 1px 1px rgb(0 0 0 / .3), 0 0 6px rgb(185 141 77 / .55); transition: background .2s, box-shadow .2s; }
+.no .d-lamp { background: #c2492a; box-shadow: 0 0 9px #d9623f; }
+.no .d-panel { animation: shake .36s; }
+.d-light { inset: 0; z-index: 3; background: #fdfdfc; opacity: 0; pointer-events: none; }
+
+/* 열림: 등이 켜지고(0초) 손잡이가 풀리고(.35초) 문이 열리는 동안 걸어 들어간다 */
+.open .d-lamp { background: #4c9a62; box-shadow: 0 0 10px #69c483; }
+.open .d-panel { transition: opacity .5s .35s, visibility 0s .9s; opacity: 0; visibility: hidden; }
+.open .d-leaf.l { animation: swing-l 2s .45s cubic-bezier(.5, .02, .2, 1) both; }
+.open .d-leaf.r { animation: swing-r 2s .52s cubic-bezier(.5, .02, .2, 1) both; }
+.open .d-leaf::after { animation: turn 2s .45s cubic-bezier(.5, .02, .2, 1) both; }
+.open .d-scene { animation: walk 2.35s .95s cubic-bezier(.55, .04, .6, 1) both; }
+.open .d-shine { animation: spill 1.6s .6s ease-out both; }
+.open .d-light { animation: glow .75s 2.5s ease-in both; }
+@keyframes swing-l { 7% { transform: rotateY(1.5deg); } 14% { transform: rotateY(1.5deg); } to { transform: rotateY(84deg); } }
+@keyframes swing-r { 7% { transform: rotateY(-1.5deg); } 14% { transform: rotateY(-1.5deg); } to { transform: rotateY(-84deg); } }
+@keyframes turn { to { opacity: .5; } }
+@keyframes walk { to { transform: scale(3.4); } }
+@keyframes spill { to { filter: blur(9px); opacity: 1; transform: translateX(-50%) scaleX(1.5); background-color: rgb(255 255 255 / .7); } }
+@keyframes glow { to { opacity: 1; } }
+@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+
+/* 좁은 화면: 문 앞에 암호판을 세운다 */
+@media (max-width: 900px) {
+  .d-front { --cx: 50%; --base: 200px; --dh: min(calc(100dvh - var(--head) - 240px), 640px); --dw: min(calc(var(--dh) * .66), calc(100vw - 84px)); min-height: 600px; }
+  .d-panel { left: 50%; bottom: 20px; width: min(360px, calc(100% - 32px)); margin-left: calc(min(360px, 100% - 32px) / -2); }
+}
+@media (prefers-reduced-motion: reduce) { .no .d-panel { animation: none; } }

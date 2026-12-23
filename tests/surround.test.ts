@@ -1,6 +1,6 @@
 // 사진 바깥 이어 그리기의 기하 계산: 원본 자리를 지키고 온 방향을 덮는가
 import { describe, expect, it } from 'vitest';
-import { PANO_H, PANO_W, Surround, matchTone, plan, spreadOf } from '../src/ai/surround';
+import { PANO_H, PANO_W, Surround, matchTone, plan, softPole, spreadOf } from '../src/ai/surround';
 
 describe('이어 그리기', () => {
   const plain = (w: number, h: number, rgb: [number, number, number]) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4).map((_, i) => (i % 4 === 3 ? 255 : rgb[i % 4]!)) });
@@ -31,8 +31,11 @@ describe('이어 그리기', () => {
     expect(at(s, 60, 0)).toEqual([0, 0, 200]);
     expect(at(s, 180, 0)).toEqual([0, 0, 200]);
     // 사진 바로 위아래는 끊김 없이 한 장이고, 뒤쪽 위아래는 펼친 그림이 채운다
-    for (const lat of [50, 70, 85, -50, -70, -85]) expect(at(s, 0, lat)).toEqual([0, 0, 200]);
-    expect(at(s, 180, 65)).toEqual([0, 200, 0]);
+    for (const lat of [50, 70, 85, 89, -50, -70, -85]) expect(at(s, 0, lat)).toEqual([0, 0, 200]);
+    // 머리 꼭대기를 넘어 뒤로 갈 때 색이 한 번에 바뀌는 선이 없어야 한다
+    const over = [89.5, 88, 86.5, 85, 83.5, 82, 80.5, 79, 77.5, 76, 74.5, 73, 71.5, 70].map((lat) => at(s, 180, lat)[1]!);
+    for (const [i, v] of over.entries()) if (i) expect(Math.abs(v - over[i - 1]!)).toBeLessThan(60);
+    expect(at(s, 180, 62)).toEqual([0, 200, 0]);
     expect(at(s, 180, -65)).toEqual([0, 200, 0]);
     // 처음 색(흰색)이 남은 빈 점이 하나도 없어야 한다
     let holes = 0;
@@ -53,6 +56,34 @@ describe('이어 그리기', () => {
     }
     for (let y = 0; y < 64; y += 9) for (const c of [0, 1, 2]) expect(Math.abs(px(0, y)[c]! - px(127, y)[c]!)).toBeLessThan(12);
   }, 60_000);
+  it('위를 이어 그릴 때 빈 하늘에 땅 색이 섞이지 않는다', async () => {
+    const s = new Surround();
+    const img = plain(64, 48, [90, 140, 220]);
+    for (let y = 14; y < 48; y++) for (let x = 0; x < 64; x++) img.data.set([90, 60, 20], (y * 64 + x) * 4);
+    const t = spreadOf(4 / 3);
+    await s.paste(img, 0, 0, t.x, t.y);
+    const { img: v, have } = s.look(plan(4 / 3)[0]!, 64);
+    const top = [...have.keys()].filter((i) => !have[i] && i < 64 * 40);
+    expect(top.length).toBeGreaterThan(2000);
+    for (const i of top) for (const [c, want] of [90, 140, 220].entries()) expect(Math.abs(v.data[i * 4 + c]! - want)).toBeLessThan(6);
+  }, 60_000);
+  it('사진 위쪽 끝에 나무가 걸려 있어도 하늘 단서는 하늘색이다', async () => {
+    const s = new Surround();
+    const img = plain(64, 48, [130, 170, 225]);
+    for (let y = 0; y < 48; y++) for (let x = 0; x < 64; x++) if (x < 26 || y > 30) img.data.set([40, 55, 20], (y * 64 + x) * 4);
+    const t = spreadOf(4 / 3);
+    await s.paste(img, 0, 0, t.x, t.y);
+    const v = s.look(plan(4 / 3)[0]!, 64).img;
+    for (const [x, y] of [[4, 4], [20, 30], [32, 10], [60, 30]] as const) for (const [c, want] of [130, 170, 225].entries()) expect(Math.abs(v.data[(y * 64 + x) * 4 + c]! - want)).toBeLessThan(20);
+  }, 60_000);
+  it('펼친 하늘은 꼭대기에서만 가로로 고르게 하고 지평선은 건드리지 않는다', () => {
+    const img = plain(128, 64, [0, 0, 0]);
+    for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x += 2) img.data.set([200, 200, 200], (y * 128 + x) * 4);
+    softPole(img);
+    const gap = (y: number) => Math.abs(img.data[(y * 128 + 10) * 4]! - img.data[(y * 128 + 11) * 4]!);
+    expect(gap(0)).toBeLessThan(6);
+    expect(gap(20)).toBe(200);
+  });
   it('이음매의 색 차이를 새 그림 쪽으로 풀고 무늬는 남긴다', () => {
     const out = plain(64, 64, [110, 100, 90]);
     out.data.set([140, 130, 120], (20 * 64 + 50) * 4);

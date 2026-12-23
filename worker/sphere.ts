@@ -1,11 +1,12 @@
 // 사진의 바깥 풍경을 그리는 AI 중계. 사진과 결과를 서버에 저장하거나 기록하지 않는다.
 // 크기와 문장을 서버가 정하므로 비용이 요청 내용에 따라 달라지지 않는다.
+import { MIN } from './door';
 import { CAP, MODEL, cost } from './budget';
 
 export interface SphereEnv {
   AI?: { run(model: string, input: unknown): Promise<unknown> };
   BUDGET?: { idFromName(n: string): unknown; get(id: unknown): { fetch(url: string): Promise<Response> } };
-  /** 주인만 생성할 수 있게 하는 암호. 16자보다 짧으면 꺼진 것으로 친다 */
+  /** 주인만 생성할 수 있게 하는 암호. 8자보다 짧으면 꺼진 것으로 친다 */
   OWNER_CODE?: string;
 }
 
@@ -22,8 +23,8 @@ export const JOBS = {
   up: {
     w: 1024, h: 1024,
     prompt:
-      `${START}the camera is tilted up 45 degrees, so the lower part is the scene and everything above is one continuous open sky up to straight overhead (or the ceiling, if this is indoors). ` +
-      `Continue the tops of hills, trees and buildings that are cut off, then only sky with the same color gradient, haze and soft clouds as the sharp sky. No second horizon, no sun disc. ${KEEP}`,
+      `${START}the camera is tilted up 55 degrees, so the lower part is the scene and everything above is one continuous open sky up to straight overhead and slightly behind (or the ceiling, if this is indoors). ` +
+      `Continue the tops of hills, trees and buildings that are cut off, then only sky. The blurred sky already has the right color and brightness: keep them and add only the fine texture of the sharp sky, with the same kind of clouds or the same clear gradient, changing slowly. No bands, no edges, no vignette. No second horizon, no sun disc. ${KEEP}`,
   },
   down: {
     w: 1024, h: 1024,
@@ -35,7 +36,7 @@ export const JOBS = {
     w: 1920, h: 960,
     prompt:
       `This is a 360 degree equirectangular panorama. ${START}the whole middle, the sky or ceiling along the top and the ground, floor or water along the bottom. ` +
-      `The horizon is a straight level line at half height across the full width. The sky keeps the same color and brightness as the sharp sky next to it. ${KEEP}`,
+      `The horizon is a straight level line at half height across the full width. The sky keeps the same color, brightness and kind of clouds as the sharp sky next to it, without bands or edges. ${KEEP}`,
   },
 } as const;
 type Job = keyof typeof JOBS;
@@ -46,12 +47,7 @@ export const PHOTO_COST = ORDER.reduce((n, j) => n + jobCost(j), 0);
 const MAX_IMAGE = 600_000;
 
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-const digest = async (s: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
-async function same(a: string, b: string) {
-  const [x, y] = await Promise.all([digest(a), digest(b)]);
-  return x.reduce((d, v, i) => d | (v ^ y[i]!), 0) === 0;
-}
-const isLocal = (host: string) => host === 'localhost' || host === '127.0.0.1';
+export const isLocal = (host: string) => host === 'localhost' || host === '127.0.0.1';
 
 export async function sphere(req: Request, env: SphereEnv): Promise<Response> {
   const url = new URL(req.url);
@@ -59,8 +55,8 @@ export async function sphere(req: Request, env: SphereEnv): Promise<Response> {
   if (req.method !== 'GET' && req.headers.get('origin') !== url.origin) return json({ error: 'bad_origin' }, 403);
   // 하나라도 빠지면 생성 기능 전체가 꺼진다
   const { AI, BUDGET, OWNER_CODE } = env;
-  if (!AI || !BUDGET || !OWNER_CODE || OWNER_CODE.length < 16) return json({ error: 'not_configured' }, 503);
-  if (!(await same(req.headers.get('x-owner-code') ?? '', OWNER_CODE))) return json({ error: 'locked' }, 401);
+  if (!AI || !BUDGET || !OWNER_CODE || OWNER_CODE.length < MIN) return json({ error: 'not_configured' }, 503);
+  // 암호는 worker/door.ts 가 먼저 확인한다
 
   const cap = isLocal(url.hostname) ? CAP.local : CAP.live;
   const ledger = async (take: number) => {

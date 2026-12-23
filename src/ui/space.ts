@@ -52,7 +52,7 @@ export function galleryView(): View {
   const rooms = h('nav', { class: 'rooms', 'aria-label': '방' });
   const label = h('div', { class: 'plate', 'aria-live': 'polite' });
   const moves = h('div', { class: 'moves' }, iconButton('prev', '앞 사진', () => gallery?.step(-1)), iconButton('next', '다음 사진', () => gallery?.step(1)), button('뒤로', () => gallery?.zoom(0.75), 'quiet'), button('앞으로', () => gallery?.zoom(1.33), 'quiet'));
-  const welcome = h('div', { class: 'welcome' }, h('h2', {}, '아직 비어 있는 전시실입니다'), h('p', {}, '사진을 담으면 이 벽에 걸립니다. 사진은 서버로 보내지 않고 이 브라우저에만 저장합니다.'), h('div', { class: 'row' }, button('사진 담기', () => openAdd(), 'primary'), h('a', { class: 'btn', href: '#/library' }, '백업 파일에서 되살리기')));
+  const welcome = h('div', { class: 'welcome' }, h('h2', {}, '아직 비어 있는 전시실입니다'), h('p', {}, '사진을 담으면 이 벽에 걸립니다. 사진은 이 브라우저에만 저장합니다.'), h('div', { class: 'row' }, button('사진 담기', () => openAdd(), 'primary'), h('a', { class: 'btn', href: '#/library' }, '백업 파일에서 되살리기')));
   const bar = h('div', { class: 'gallerybar' }, rooms, tabs, h('a', { class: 'btn quiet', href: '#/spaces' }, '3D 공간'));
 
   function drawLabel(id: string | null) {

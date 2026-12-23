@@ -9,7 +9,7 @@
   ├─ AI (src/ai)         동의와 모델 관리, 작업 스레드 2개
   └─ 3D (src/engine)     전시실, 3D 공간 뷰어, 입체로 걷기
 
-worker/                  구글 포토 중계, 주변 그리기와 무료 한도 장부 (Cloudflare Worker)
+worker/                  입장 암호, 구글 포토 중계, 주변 그리기와 무료 한도 장부 (Cloudflare Worker)
 ```
 
 ## 화면

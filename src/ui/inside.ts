@@ -1,13 +1,14 @@
 // 사진 속으로: 전시실의 액자를 지나 들어온 화면
 import { analyzePhoto } from '../ai/client';
 import { bytesOf, downloaded, unavailable } from '../ai/models';
-import { DrawError, Drawing, ownerCode, quota, setOwnerCode } from '../ai/surround';
+import { DrawError, quota } from '../ai/surround';
 import { explain } from '../data/db';
-import { bestFile, coverOf, deleteSphere, getFile, memories, putSphere, putWalk } from '../data/repo';
+import { bestFile, coverOf, deleteSphere, getFile, memories, putWalk } from '../data/repo';
 import { size } from '../data/storage';
 import type { MediaAsset, MemoryRecord } from '../data/types';
 import type { Inside } from '../engine/inside';
-import { awake, button, confirm, dialog, fmtDate, h, iconButton, reduced, toast } from './dom';
+import { awake, button, confirm, fmtDate, h, iconButton, reduced, toast } from './dom';
+import { begun, drawNow, queue } from './drawing';
 import { nameOf } from './photo';
 import type { View } from './view';
 import { standAt } from './space';
@@ -25,12 +26,16 @@ export function insideView(id: string): View {
   let gone = false;
   let deep = false;
   let sphere = false;
+  let off = () => {};
   let busy = '';
-  let drawing: Drawing | null = null;
   const leave = () => (location.hash = '#/');
 
   const say = (s: string) => {
     busy = s;
+    tell();
+  };
+  const tell = () => {
+    const s = busy || (sphere ? '' : queue.state(id));
     status.textContent = s;
     status.hidden = !s;
   };
@@ -43,7 +48,7 @@ export function insideView(id: string): View {
       tilt(),
       button('정면으로', () => inside?.home(), 'quiet'),
       !deep && button('입체로 만들기', () => void addDepth(m, a, true), 'quiet', off),
-      sphere ? button('그린 풍경 지우기', () => void removeSphere(m, a), 'quiet', off) : button(drawing ? '이어서 그리기' : '주변까지 되살리기', () => void surround(m, a), '', off),
+      sphere ? button('그린 풍경 지우기', () => void removeSphere(m, a), 'quiet', off) : button(begun(id) ? '이어서 그리기' : '주변까지 되살리기', () => void surround(), '', { disabled: Boolean(queue.state(id)) }),
       h('a', { class: 'btn quiet', href: `#/m/${m.id}` }, '기억 열기'),
     ].filter(Boolean) as Node[]));
   }
@@ -98,46 +103,15 @@ export function insideView(id: string): View {
   }
 
   // ---------- 바깥 풍경 ----------
-  async function unlock(): Promise<boolean> {
-    const input = h('input', { type: 'password', autocomplete: 'off', 'aria-label': '주인 암호' });
-    const r = await dialog('주인 암호', (close) => [
-      h('form', { class: 'fields', onsubmit: (e: Event) => (e.preventDefault(), close('ok')) }, h('p', { class: 'body' }, '다른 사람이 무료 한도를 쓰지 못하게 암호로 잠가 두었습니다. 이 브라우저에 한 번만 넣으면 됩니다.'), h('label', {}, '암호', input),
-        h('div', { class: 'row end' }, button('취소', () => close()), h('button', { type: 'submit', class: 'btn primary' }, '확인'))),
-    ]);
-    if (r !== 'ok' || !input.value.trim()) return false;
-    setOwnerCode(input.value.trim());
-    return true;
-  }
-  async function surround(m: MemoryRecord, a: MediaAsset) {
-    if (busy) return;
+  async function surround() {
     try {
-      if (!ownerCode() && !(await unlock())) return;
-      const q = await quota();
-      if (!drawing && q.photos < 1) return toast(new DrawError('daily_limit').message);
-      if (!drawing && !(await confirm('주변까지 되살리기', `AI 가 사진 바깥의 옆, 뒤, 하늘, 바닥을 상상해 그립니다. 이 사진을 줄인 그림이 Cloudflare 로 보내집니다. Cloudflare 는 학습에 쓰지 않고 처리한 뒤 보관하지 않는다고 밝히고 있습니다. 무료 한도 안에서만 그리며, 오늘 ${q.photos}장을 더 그릴 수 있습니다. 약 1분 걸립니다.`, '이 사진 보내고 그리기', false))) return;
-      const ratio = await ratioOf(a);
-      drawing ??= new Drawing(await bestFile(a, 'view'), ratio);
-      say('주변을 그리는 중');
-      drawBar(m, a);
-      const b = await awake(drawing.run((n, all) => say(`주변을 그리는 중 ${n + 1}/${all}`), () => gone));
-      if (!b) return;
-      await putSphere(a.id, b);
-      drawing = null;
-      await showSphere(b);
+      const q = begun(id) ? null : await quota();
+      if (q && q.photos < 1) return toast(new DrawError('daily_limit').message);
+      if (q && !(await confirm('주변까지 되살리기', `AI 가 사진 바깥의 옆, 뒤, 하늘, 바닥을 상상해 그립니다. 이 사진을 줄인 그림이 Cloudflare 로 보내집니다. Cloudflare 는 학습에 쓰지 않고 처리한 뒤 보관하지 않는다고 밝히고 있습니다. 무료 한도 안에서만 그리며, 오늘 ${q.photos}장을 더 그릴 수 있습니다. 약 1분 걸리고, 다른 화면으로 가도 계속 그립니다.`, '이 사진 보내고 그리기', false))) return;
+      drawNow(id);
     } catch (e) {
-      // 암호가 틀렸으면 다음에 다시 묻는다
-      if (e instanceof DrawError && e.code === 'locked') setOwnerCode('');
       toast(e instanceof DrawError ? e.message : `그리지 못했습니다: ${explain(e)}`);
-    } finally {
-      say('');
-      if (!gone) drawBar(m, a);
     }
-  }
-  async function ratioOf(a: MediaAsset) {
-    const b = await createImageBitmap(await bestFile(a, 'view'));
-    const r = b.width / b.height;
-    b.close();
-    return r;
   }
   async function showSphere(b: Blob) {
     const bmp = await createImageBitmap(b);
@@ -177,6 +151,18 @@ export function insideView(id: string): View {
     requestAnimationFrame(() => requestAnimationFrame(() => (cover.hidden = true)));
     if (import.meta.env.DEV) Object.assign(window, { __inside: inside });
     if (drawn) await showSphere(drawn).then(() => drawBar(m, a)).catch(() => toast('그려 둔 풍경을 읽지 못했습니다.'));
+    // 뒤에서 그리는 중이면 진행을 보이고, 끝나면 바로 펼친다
+    let was = '';
+    const follow = () => {
+      const s = queue.state(id);
+      tell();
+      if (Boolean(s) === Boolean(was)) return void (was = s);
+      was = s;
+      drawBar(m, a);
+      if (!s && !sphere) void getFile(a.id, 'sphere').then((b) => (b && !gone ? showSphere(b) : undefined)).then(() => gone || (tell(), drawBar(m, a)));
+    };
+    off = queue.listen(follow);
+    follow();
     await addDepth(m, a, false);
   }
   addEventListener('keydown', (e) => e.key === 'Escape' && !document.querySelector('dialog[open]') && leave(), { signal: ctl.signal });
@@ -186,6 +172,7 @@ export function insideView(id: string): View {
     mounted: () => void start().catch((e) => (where.textContent = `사진 속으로 들어가지 못했습니다: ${explain(e)}`)),
     destroy: () => {
       gone = true;
+      off();
       ctl.abort();
       inside?.dispose();
       if (cover.src) URL.revokeObjectURL(cover.src);

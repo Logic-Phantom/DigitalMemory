@@ -15,6 +15,8 @@ const dropOrtWasm = (): Plugin => ({
 export default defineConfig(({ mode }) => ({
   // 테스트에서는 Worker 런타임을 띄우지 않는다
   plugins: mode === 'test' ? [] : [cloudflare(), dropOrtWasm()],
+  // 앱과 암호 화면
+  environments: { client: { build: { rollupOptions: { input: ['index.html', 'door.html'] } } } },
   worker: { format: 'es' as const, plugins: () => [dropOrtWasm()] },
   build: { target: 'es2022', chunkSizeWarningLimit: 900 },
   // 첫 사진을 분석하는 도중에 개발 서버가 새로고침하지 않도록 미리 묶는다
