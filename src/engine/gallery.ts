@@ -88,6 +88,9 @@ const FRAMES = [
 export class Gallery {
   onFocus: (id: string | null, room: number) => void = () => {};
   onOpen: (id: string) => void = () => {};
+  /** 사진이 화면을 가득 채울 만큼 다가간 뒤에 부른다 */
+  onEnter: (id: string) => void = () => {};
+  private diving = false;
   private renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(58, 1, 0.05, 80);
@@ -516,6 +519,7 @@ export class Gallery {
   private look(i: number) {
     const f = this.frames[i];
     if (!f) return;
+    this.diving = false;
     this.focus = i;
     const d = clamp(Math.max((f.h + 0.34) / 2 / this.lens / 0.8, (f.w + 0.34) / 2 / this.lens / this.camera.aspect / 0.9), 0.8, 5);
     const at = this.inside(f.at.x + f.out.x * d, f.at.z + f.out.z * d);
@@ -523,10 +527,27 @@ export class Gallery {
     this.onFocus(f.piece.id, this.room);
     this.wake();
   }
+  /** 액자를 지나 사진 속으로 들어간다 */
+  private dive(i: number) {
+    this.look(i);
+    const f = this.frames[i];
+    if (!f) return;
+    const d = Math.max(0.12, Math.min(f.h / 2 / this.lens, f.w / 2 / this.lens / this.camera.aspect) * 0.98);
+    Object.assign(this.goal, { x: f.at.x + f.out.x * d, z: f.at.z + f.out.z * d });
+    this.diving = true;
+  }
+  enterFocused() {
+    if (this.focus >= 0) this.dive(this.focus);
+  }
   private inside(x: number, z: number) {
     return { x: clamp(x, -this.plan.width / 2 + MARGIN, this.plan.width / 2 - MARGIN), z: clamp(z, -this.plan.depth / 2 + MARGIN, this.plan.depth / 2 - MARGIN) };
   }
   private unfocus() {
+    if (this.diving && this.focus >= 0) {
+      // 들어가다 말면 벽에 붙은 채 남지 않게 방 안쪽으로 물러난다
+      this.diving = false;
+      Object.assign(this.goal, this.inside(this.goal.x, this.goal.z));
+    }
     if (this.focus < 0) return;
     this.focus = -1;
     this.goal.y = EYE;
@@ -613,7 +634,7 @@ export class Gallery {
       pinch = gap();
       if (!had || pts.size || moved > 6 || e.type === 'pointercancel') return;
       const i = this.hit(e);
-      if (i >= 0) return i === this.focus ? this.openFocused() : this.look(i);
+      if (i >= 0) return this.dive(i);
       // 바닥을 누르면 그 자리로 걸어간다
       const at = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
       this.unfocus();
@@ -636,7 +657,7 @@ export class Gallery {
       else if (e.code === 'KeyD' || e.code === 'KeyE') this.turn(-0.25, 0);
       else if (e.code === 'KeyW') this.walk(0.7);
       else if (e.code === 'KeyS') this.walk(-0.7);
-      else if (e.key === 'Enter' || e.key === ' ') this.focus >= 0 ? this.openFocused() : this.step(1);
+      else if (e.key === 'Enter' || e.key === ' ') this.focus >= 0 ? this.enterFocused() : this.step(1);
       else if (e.key === 'Escape') this.back();
       else return;
       e.preventDefault();
@@ -706,6 +727,10 @@ export class Gallery {
     const near = this.frames[this.focus];
     if (near?.state === 'small' && rest < 0.3) void this.fill(near, true);
     this.renderer.render(this.scene, this.camera);
+    if (this.diving && rest < 0.02 && near) {
+      this.diving = false;
+      return this.onEnter(near.piece.id);
+    }
     if (rest > 0.001) this.raf = requestAnimationFrame(this.tick);
   };
   private resize() {
@@ -717,7 +742,7 @@ export class Gallery {
     // 세로로 긴 화면에서는 좌우가 좁아지지 않게 넓게 본다
     this.camera.fov = w > h ? 58 : 74;
     this.camera.updateProjectionMatrix();
-    if (this.focus >= 0) this.look(this.focus);
+    if (this.focus >= 0) this.diving ? this.dive(this.focus) : this.look(this.focus);
     else if (turned && this.room >= 0) {
       this.enter();
       Object.assign(this.pos, this.goal);

@@ -3,3 +3,5 @@ GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 # 32바이트 무작위 값(base64). `npm run setup:google` 이 자동으로 만든다.
 SESSION_KEY=
+# 사진 바깥 풍경 그리기를 주인만 쓰게 하는 암호(16자 이상). `npm run setup:sphere` 가 자동으로 만든다. 비어 있으면 기능이 꺼진다.
+OWNER_CODE=

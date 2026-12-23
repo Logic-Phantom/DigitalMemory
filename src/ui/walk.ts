@@ -15,7 +15,7 @@ import { nameOf } from './photo';
 import type { View } from './view';
 
 /** 이미 분석해 둔 것이 있으면 다시 계산하지 않는다. 1.x 에서 만든 것도 그대로 쓴다 */
-async function sceneOf(m: MemoryRecord): Promise<Scene3D | null> {
+export async function sceneOf(m: MemoryRecord): Promise<Scene3D | null> {
   const s = await getWalk(m.id);
   if (s) return s;
   const old = (await legacyGet(m.id).catch(() => undefined))?.scene as (Scene3D & Partial<Maps>) | undefined;

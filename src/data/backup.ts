@@ -20,7 +20,7 @@ interface Manifest {
   scope: Scope;
   counts: { memories: number; media: number; spaces: number };
   memories: MemoryRecord[];
-  media: (MediaAsset & { path?: string; thumb?: string; view?: string })[];
+  media: (MediaAsset & { path?: string; thumb?: string; view?: string; sphere?: string })[];
   spaces: (SpaceAsset & { path?: string })[];
 }
 
@@ -42,13 +42,14 @@ export async function exportZip(scope: Scope, say: (s: string) => void = () => {
   const m: Manifest = { format: FORMAT, version: VERSION, exportedAt: new Date().toISOString(), scope, counts: { memories: 0, media: 0, spaces: 0 }, memories: list, media: [], spaces: [] };
   for (const a of list.flatMap((x) => x.mediaIds).map((id) => media.get(id))) {
     if (!a) continue;
-    const [original, thumb, view] = await Promise.all([getFile(a.id, 'original'), getFile(a.id, 'thumb'), getFile(a.id, 'view')]);
+    const [original, thumb, view, sphere] = await Promise.all([getFile(a.id, 'original'), getFile(a.id, 'thumb'), getFile(a.id, 'view'), getFile(a.id, 'sphere')]);
     if (!original) throw new Error(`원본 파일을 읽지 못해 백업을 멈췄습니다: ${a.fileName}`);
     const path = `originals/${day(a.capturedAt)}_${a.id.slice(0, 8)}_${safe(a.fileName)}`;
     entries.push({ name: path, data: original });
     const item: Manifest['media'][number] = { ...a, path };
     if (thumb) entries.push({ name: (item.thumb = `thumbs/${a.id}.jpg`), data: thumb });
     if (view) entries.push({ name: (item.view = `views/${a.id}.jpg`), data: view });
+    if (sphere) entries.push({ name: (item.sphere = `spheres/${a.id}.jpg`), data: sphere });
     m.media.push(item);
   }
   if (all)
@@ -116,7 +117,7 @@ function cleanMedia(x: unknown): Manifest['media'][number] | null {
     fileSize: num('fileSize'), width: num('width'), height: num('height'), duration: num('duration'), capturedAt: num('capturedAt'), checksum: x.checksum as string,
     metadata: isObj(x.metadata) ? Object.fromEntries(Object.entries(x.metadata).filter(([, v]) => typeof v === 'string')) as Record<string, string> : {},
     ...(Array.isArray(x.signature) && x.signature.every(Number.isFinite) ? { signature: x.signature as number[] } : {}),
-    ...str('transcript'), ...str('path'), ...str('thumb'), ...str('view'),
+    ...str('transcript'), ...str('path'), ...str('thumb'), ...str('view'), ...str('sphere'),
   };
 }
 
@@ -133,7 +134,7 @@ export async function inspect(zip: Blob, say: (s: string) => void = () => {}): P
   if (ms.length !== raw.counts?.memories || as.length !== raw.counts?.media) throw new Error('백업에 적힌 개수와 실제 내용이 다릅니다. 파일이 손상됐을 수 있습니다.');
   const sp = (Array.isArray(raw.spaces) ? raw.spaces : []).filter((s) => isObj(s) && ['id', 'title', 'fileFormat', 'fileName', 'path'].every((k) => typeof s[k as 'id'] === 'string')) as Manifest['spaces'];
 
-  const need = [...as.flatMap((a) => [a.path, a.thumb, a.view]), ...sp.map((s) => s.path)].filter((p): p is string => Boolean(p));
+  const need = [...as.flatMap((a) => [a.path, a.thumb, a.view, a.sphere]), ...sp.map((s) => s.path)].filter((p): p is string => Boolean(p));
   let bytes = 0;
   for (const [i, p] of need.entries()) {
     const f = files.get(p);
@@ -166,11 +167,11 @@ export async function restore(plan: Plan, overwrite: boolean, say: (s: string) =
     say(`되살리는 중 ${i + 1}/${todo.length}`);
     const old = memories.get(m.id);
     const items = await Promise.all(
-      (byMemory.get(m.id) ?? []).filter((a) => m.mediaIds.includes(a.id)).map(async ({ path, thumb, view, ...asset }) => ({
+      (byMemory.get(m.id) ?? []).filter((a) => m.mediaIds.includes(a.id)).map(async ({ path, thumb, view, sphere, ...asset }) => ({
         asset,
-        files: [['original', path, asset.mimeType], ['thumb', thumb, 'image/jpeg'], ['view', view, 'image/jpeg']] as const,
+        files: [['original', path, asset.mimeType], ['thumb', thumb, 'image/jpeg'], ['view', view, 'image/jpeg'], ['sphere', sphere, 'image/jpeg']] as const,
         // ZIP 조각을 그대로 넣으면 ZIP 파일에 묶이므로 내용을 읽어 새 Blob 으로 만든다
-        blobs: await Promise.all([[path, asset.mimeType], [thumb, 'image/jpeg'], [view, 'image/jpeg']].map(async ([p, t]) => (p ? new Blob([await (await plan.files.get(p)!.open()).arrayBuffer()], { type: t! }) : null))),
+        blobs: await Promise.all([[path, asset.mimeType], [thumb, 'image/jpeg'], [view, 'image/jpeg'], [sphere, 'image/jpeg']].map(async ([p, t]) => (p ? new Blob([await (await plan.files.get(p)!.open()).arrayBuffer()], { type: t! }) : null))),
       })),
     );
     // 지금 있는 사진은 백업에 없더라도 지우지 않는다

@@ -135,7 +135,7 @@ describe('백업과 복원', () => {
   const seed = async () => {
     const a = repo.blank({ id: 'a', title: '제주', capturedAt: new Date(2024, 6, 1).getTime(), albums: ['여행'], mediaIds: ['pa'] });
     const b = repo.blank({ id: 'b', title: '생일', capturedAt: new Date(2023, 1, 1).getTime(), mediaIds: ['pb'] });
-    await repo.addMemory(a, [{ asset: asset('pa', 'a'), files: { original: jpg('AAA'), thumb: jpg('t') } }]);
+    await repo.addMemory(a, [{ asset: asset('pa', 'a'), files: { original: jpg('AAA'), thumb: jpg('t'), sphere: jpg('360') } }]);
     await repo.addMemory(b, [{ asset: asset('pb', 'b'), files: { original: jpg('BBB') } }]);
     await repo.putSpace({ id: 's', title: '방', description: '', fileFormat: 'ply', fileName: 'r.ply', fileSize: 3, relatedMemoryIds: ['a'], createdAt: 1 }, new Blob(['ply']));
   };
@@ -155,6 +155,7 @@ describe('백업과 복원', () => {
     await restore(p, false);
     expect(repo.memories.get('a')).toMatchObject({ title: '제주', albums: ['여행'] });
     expect(await (await repo.getFile('pa', 'original'))!.text()).toBe('AAA');
+    expect(await (await repo.getFile('pa', 'sphere'))!.text()).toBe('360');
     expect((await repo.getFile('pa', 'original'))!.type).toBe('image/jpeg');
     expect(await (await repo.spaceFile('s'))!.text()).toBe('ply');
     expect(await verifyStore()).toMatchObject({ media: 2, missing: [] });

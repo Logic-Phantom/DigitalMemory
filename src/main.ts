@@ -10,6 +10,7 @@ import { openAdd, resumeGoogle, watchDrops } from './ui/add';
 import { openDetail, setSequence, type Detail } from './ui/detail';
 import { button, h, icon, toast } from './ui/dom';
 import { runMigration } from './ui/migration';
+import { insideView } from './ui/inside';
 import { libraryView } from './ui/library';
 import { revisitView } from './ui/revisit';
 import { searchView } from './ui/search';
@@ -51,6 +52,8 @@ function make(path: string[]): View {
       return revisitView();
     case 'library':
       return libraryView();
+    case 'in':
+      return insideView(path[1] ?? '');
     case 'walk':
       return walkView(path[1]);
     default:

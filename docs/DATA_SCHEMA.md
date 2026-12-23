@@ -6,7 +6,7 @@ IndexedDB `digital-memory-archive` 버전 1 입니다. 형식의 기준은 [`src
 | --- | --- | --- |
 | `memories` | `id` | 기억 하나(`MemoryRecord`) |
 | `media` | `id` | 파일 정보(`MediaAsset`). `memoryId` 로 기억과 이어진다 |
-| `files` | `<media id>/original`, `/thumb`, `/view`, `space:<id>` | 파일 자체(Blob) |
+| `files` | `<media id>/original`, `/thumb`, `/view`, `/sphere`(AI 가 그린 360도 풍경), `space:<id>` | 파일 자체(Blob) |
 | `vectors` | `text:<기억 id>`, `image:<기억 id>` | AI 색인. 지워도 다시 만들 수 있다 |
 | `spaces` | `id` | 촬영한 3D 공간 정보 |
 | `walks` | 기억 id | 입체로 걷기 분석 결과. 다시 만들 수 있다 |

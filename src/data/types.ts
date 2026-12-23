@@ -108,8 +108,8 @@ export interface MediaAsset {
   transcript?: string;
 }
 
-/** files 저장소의 종류. original 은 절대 덮어쓰지 않는다 */
-export type FileKind = 'original' | 'thumb' | 'view';
+/** files 저장소의 종류. original 은 절대 덮어쓰지 않는다. sphere 는 AI 가 사진 바깥을 그려 넣은 360도 그림 */
+export type FileKind = 'original' | 'thumb' | 'view' | 'sphere';
 
 export interface AIIndexRecord {
   /** `${종류}:${기억 id}` */

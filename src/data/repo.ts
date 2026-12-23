@@ -19,7 +19,7 @@ export const onChange = (f: Listener) => {
 const emit = (ids: string[]) => listeners.forEach((f) => f(ids));
 
 export const fileKey = (mediaId: string, kind: FileKind) => `${mediaId}/${kind}`;
-const KINDS: FileKind[] = ['original', 'thumb', 'view'];
+const KINDS: FileKind[] = ['original', 'thumb', 'view', 'sphere'];
 export type Files = Partial<Record<FileKind, Blob>>;
 
 export async function load() {
@@ -152,6 +152,9 @@ export async function bestFile(a: MediaAsset, kind: 'thumb' | 'view'): Promise<B
   if (!b) throw new Error('파일을 찾을 수 없습니다');
   return b;
 }
+
+export const putSphere = (mediaId: string, b: Blob) => tx('files', 'readwrite', (s) => void s('files').put(b, fileKey(mediaId, 'sphere')));
+export const deleteSphere = (mediaId: string) => tx('files', 'readwrite', (s) => void s('files').delete(fileKey(mediaId, 'sphere')));
 
 // ---------- 검색 색인 ----------
 export const allVectors = () => tx('vectors', 'readonly', (s) => req<AIIndexRecord[]>(s('vectors').getAll()));
