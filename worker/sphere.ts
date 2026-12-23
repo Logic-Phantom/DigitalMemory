@@ -15,10 +15,22 @@ const KEEP =
   'One single seamless photograph, no new people, no text, no borders, no blur left.';
 /**
  * 크기와 문장을 일마다 정해 둔다. 처음부터 크게 넓히라고 하면 모델이 사진을 확대해 버려서,
- * 옆(side)을 조금씩 넓힌 다음 나머지(rest: 뒤, 하늘, 바닥)를 펼친 그림 한 장으로 함께 채운다.
+ * 위(up)와 아래(down), 옆(side)을 조금씩 넓힌 다음 나머지(rest: 뒤와 그 위아래)를 펼친 그림 한 장으로 함께 채운다.
  */
 export const JOBS = {
   side: { w: 1024, h: 1024, prompt: `${START}extend its ground or floor, water, buildings or walls, hills, horizon and sky or ceiling across the frame. ${KEEP}` },
+  up: {
+    w: 1024, h: 1024,
+    prompt:
+      `${START}the camera is tilted up 45 degrees, so the lower part is the scene and everything above is one continuous open sky up to straight overhead (or the ceiling, if this is indoors). ` +
+      `Continue the tops of hills, trees and buildings that are cut off, then only sky with the same color gradient, haze and soft clouds as the sharp sky. No second horizon, no sun disc. ${KEEP}`,
+  },
+  down: {
+    w: 1024, h: 1024,
+    prompt:
+      `${START}the camera is tilted down 45 degrees, so the upper part is the scene and everything below is the same ground, floor or water continuing toward the viewer until straight below. ` +
+      `Use the same material, texture size, cracks, wetness and perspective as the sharp ground next to it. No new kind of surface, no feet, no shadow of a person. ${KEEP}`,
+  },
   rest: {
     w: 1920, h: 960,
     prompt:
@@ -29,7 +41,7 @@ export const JOBS = {
 type Job = keyof typeof JOBS;
 export const jobCost = (j: Job) => cost(JOBS[j].w, JOBS[j].h, 1);
 /** 사진 한 장을 그리는 순서. src/ai/surround.ts 의 plan 과 같아야 한다 */
-export const ORDER: Job[] = ['side', 'side', 'side', 'side', 'rest', 'side'];
+export const ORDER: Job[] = ['up', 'down', 'side', 'side', 'side', 'side', 'rest', 'side'];
 export const PHOTO_COST = ORDER.reduce((n, j) => n + jobCost(j), 0);
 const MAX_IMAGE = 600_000;
 

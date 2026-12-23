@@ -8,7 +8,7 @@ describe('이어 그리기', () => {
     const o = (Math.round((0.5 - lat / 180) * PANO_H - 0.5) * PANO_W + Math.round((lon / 360 + 0.5) * PANO_W - 0.5)) * 4;
     return [...s.rgba.slice(o, o + 3)];
   };
-  it.each([4 / 3, 3 / 4])('비율 %f: 여섯 번으로 원본을 지키며 온 방향을 덮는다', async (ratio) => {
+  it.each([4 / 3, 3 / 4])('비율 %f: 여덟 번으로 원본을 지키며 온 방향을 덮는다', async (ratio) => {
     const s = new Surround();
     const t = spreadOf(ratio);
     await s.paste(plain(64, 48, [200, 0, 0]), 0, 0, t.x, t.y);
@@ -30,8 +30,10 @@ describe('이어 그리기', () => {
     expect(at(s, 0, 0)).toEqual([200, 0, 0]);
     expect(at(s, 60, 0)).toEqual([0, 0, 200]);
     expect(at(s, 180, 0)).toEqual([0, 0, 200]);
-    expect(at(s, 0, 85)).toEqual([0, 200, 0]);
-    expect(at(s, 0, -85)).toEqual([0, 200, 0]);
+    // 사진 바로 위아래는 끊김 없이 한 장이고, 뒤쪽 위아래는 펼친 그림이 채운다
+    for (const lat of [50, 70, 85, -50, -70, -85]) expect(at(s, 0, lat)).toEqual([0, 0, 200]);
+    expect(at(s, 180, 65)).toEqual([0, 200, 0]);
+    expect(at(s, 180, -65)).toEqual([0, 200, 0]);
     // 처음 색(흰색)이 남은 빈 점이 하나도 없어야 한다
     let holes = 0;
     for (let i = 0; i < s.rgba.length; i += 4) if (s.rgba[i]! + s.rgba[i + 1]! + s.rgba[i + 2]! > 420) holes++;
@@ -51,9 +53,18 @@ describe('이어 그리기', () => {
     }
     for (let y = 0; y < 64; y += 9) for (const c of [0, 1, 2]) expect(Math.abs(px(0, y)[c]! - px(127, y)[c]!)).toBeLessThan(12);
   }, 60_000);
-  it('전체 색이 달라졌으면 원래 색에 맞춘다', () => {
-    const out = plain(40, 40, [110, 100, 90]);
-    matchTone(out, plain(40, 40, [100, 100, 100]), new Uint8Array(1600).fill(1));
-    expect([...out.data.slice(0, 3)]).toEqual([100, 100, 100]);
+  it('이음매의 색 차이를 새 그림 쪽으로 풀고 무늬는 남긴다', () => {
+    const out = plain(64, 64, [110, 100, 90]);
+    out.data.set([140, 130, 120], (20 * 64 + 50) * 4);
+    const have = new Uint8Array(64 * 64).map((_, i) => (i % 64 < 24 ? 1 : 0));
+    matchTone(out, plain(64, 64, [100, 100, 100]), have);
+    const px = (x: number, y: number) => [...out.data.slice((y * 64 + x) * 4, (y * 64 + x) * 4 + 3)];
+    for (const x of [2, 23, 25, 60]) px(x, 40).forEach((v) => expect(Math.abs(v - 100)).toBeLessThan(2));
+    expect(px(50, 20)[1]! - px(50, 40)[1]!).toBeGreaterThan(25);
+  });
+  it('겹치는 곳이 없으면 색을 건드리지 않는다', () => {
+    const out = plain(64, 64, [110, 100, 90]);
+    matchTone(out, plain(64, 64, [0, 0, 0]), new Uint8Array(64 * 64));
+    expect([...out.data.slice(0, 3)]).toEqual([110, 100, 90]);
   });
 });
