@@ -34,15 +34,20 @@ export function roomsOf(list: MemoryRecord[], by: By): { label: string; list: Me
   return number(out.flatMap((r) => split(r.list).map((l) => ({ label: r.label, list: l }))));
 }
 
+/** 사진 속에 들어갔다 나오면 그 사진 앞에 다시 선다 */
+let standing: string | null = null;
+export const standAt = (id: string) => void (standing = id);
+
 /** 첫 화면: 내 사진을 건 전시실 */
 export function galleryView(): View {
   const root = h('main', { class: 'space', tabIndex: -1 });
   let gallery: Gallery | null = null;
   let gone = false;
   let by: By = 'all';
-  let focused: string | null = null;
+  let focused: string | null = standing;
+  standing = null;
   const stage = h('div', { class: 'wall' });
-  const canvas = h('canvas', { tabIndex: 0, 'aria-label': '사진 전시실. 왼쪽과 오른쪽 방향키로 사진을 옮겨 다니고 Enter 로 엽니다. 위아래 방향키로 걷습니다.' });
+  const canvas = h('canvas', { tabIndex: 0, 'aria-label': '사진 전시실. 왼쪽과 오른쪽 방향키로 사진을 옮겨 다니고 Enter 로 사진 속에 들어갑니다. 위아래 방향키로 걷습니다.' });
   const tabs = h('select', { 'aria-label': '방을 나누는 기준', onchange: () => ((by = tabs.value as By), (focused = null), void drawWall()) });
   const rooms = h('nav', { class: 'rooms', 'aria-label': '방' });
   const label = h('div', { class: 'plate', 'aria-live': 'polite' });
@@ -54,7 +59,7 @@ export function galleryView(): View {
     focused = id;
     const m = id ? memories.get(id) : undefined;
     label.className = m ? 'plate card' : 'plate';
-    label.replaceChildren(...(m ? [h('div', {}, h('b', {}, nameOf(m)), h('span', {}, [fmtDate(m.capturedAt), m.title && placeOf(m)].filter(Boolean).join(', '))), button('기억 열기', () => gallery?.openFocused(), 'primary')] : [h('span', {}, matchMedia('(pointer: coarse)').matches ? '밀어서 둘러보고, 바닥을 눌러 걷고, 사진을 누르면 다가갑니다' : '끌어서 둘러보고, 휠로 걷고, 사진을 누르면 다가갑니다')]));
+    label.replaceChildren(...(m ? [h('div', {}, h('b', {}, nameOf(m)), h('span', {}, [fmtDate(m.capturedAt), m.title && placeOf(m)].filter(Boolean).join(', '))), h('div', { class: 'row' }, button('기억 열기', () => gallery?.openFocused(), 'quiet'), coverOf(m)?.type === 'image' && button('사진 속으로', () => gallery?.enterFocused(), 'primary'))] : [h('span', {}, matchMedia('(pointer: coarse)').matches ? '밀어서 둘러보고, 바닥을 눌러 걷고, 사진을 누르면 그 속으로 들어갑니다' : '끌어서 둘러보고, 휠로 걷고, 사진을 누르면 그 속으로 들어갑니다')]));
   }
 
   async function drawWall() {
@@ -85,6 +90,12 @@ export function galleryView(): View {
         return;
       }
       gallery.onOpen = (id) => (location.hash = `#/m/${id}`);
+      gallery.onEnter = (id) => {
+        const m = memories.get(id);
+        // 영상은 들어갈 수 없으니 기억을 연다
+        if (!m || coverOf(m)?.type !== 'image') return void (location.hash = `#/m/${id}`);
+        location.hash = `#/in/${id}`;
+      };
       gallery.onFocus = (id, room) => {
         drawLabel(id);
         [...rooms.children].forEach((b, i) => (i === room ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')));

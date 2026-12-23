@@ -327,6 +327,7 @@ export function openDetail(id: string, leave: () => void): { close: () => void }
       file && h('details', {}, h('summary', {}, '파일 정보'), h('dl', { class: 'facts' }, row('파일', file.fileName), row('크기', `${file.width ? `${file.width}×${file.height}, ` : ''}${size(file.fileSize)}`), ...meta.map(([k, v]) => row(k, v)), row('담은 날', fmtDate(m.createdAt)))),
       h('div', { class: 'row tail' },
         cover?.type === 'image' && button('AI 태그 제안', () => void askLabels(m), 'quiet'),
+        cover?.type === 'image' && h('a', { class: 'btn quiet', href: `#/in/${m.id}` }, '사진 속으로'),
         cover?.type === 'image' && h('a', { class: 'btn quiet', href: `#/walk/${m.id}` }, '입체로 걷기'),
         file && button('원본 저장', () => void getFile(file.id, 'original').then((b) => b && saveAs(b, file.fileName)), 'quiet'),
         all.length > 1 && file && button('이 파일만 지우기', () => void drop(file), 'quiet'),

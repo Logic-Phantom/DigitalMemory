@@ -280,6 +280,11 @@ export class Photo {
     this.tan = Math.sqrt(Math.min(v, other) * Math.max(v, other)) * 1.04;
   }
 
+  /** 사진이 차지하는 세로 시야를 직접 정한다(tan) */
+  spread(tan: number) {
+    this.tan = tan;
+  }
+
   /** 사진 바깥의 빈 배경이 화면을 많이 차지하지 않는 시선 범위(라디안) */
   gazeLimit(loc: number, viewAspect: number, fovDeg: number): { yaw: number; pitch: number } {
     const v = (fovDeg * Math.PI) / 360;

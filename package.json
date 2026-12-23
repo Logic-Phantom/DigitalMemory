@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "setup:google": "node scripts/setup-google.mjs",
+    "setup:sphere": "node scripts/setup-sphere.mjs",
     "models": "node scripts/fetch-models.mjs",
     "models:llm": "node scripts/fetch-models.mjs --llm",
     "deploy": "npm run models && npm run build && wrangler deploy"
