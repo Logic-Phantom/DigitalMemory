@@ -6,6 +6,8 @@ import { googleIds, memories } from '../data/repo';
 import { askPersist, size, usage } from '../data/storage';
 import type { MemoryRecord } from '../data/types';
 import { Expired, createSession, googleLogin, googleLogout, googleStatus, importPicked, waitForPick } from '../google/photos';
+import { autoDraw } from '../data/settings';
+import { drawNew } from './drawing';
 import { awake, button, dialog, fmtDate, h, icon, splitList, toast, toLocal } from './dom';
 
 interface Row {
@@ -135,6 +137,7 @@ export function openAdd(files: File[] = []) {
     };
     let ok = 0;
     let last = '';
+    const added: string[] = [];
     const fail = (r: Row, e: unknown) => {
       r.state.textContent = `실패: ${explain(e)}`;
       r.state.className = 'warn';
@@ -145,6 +148,7 @@ export function openAdd(files: File[] = []) {
         try {
           status.textContent = `${todo.length}개를 한 기억으로 저장하는 중`;
           last = (await saveNew(todo.map((r) => r.p), { ...patch(first), tags: [...new Set(todo.flatMap((r) => patch(r).tags ?? []))], description: todo.map((r) => r.story.value.trim()).filter(Boolean).join('\n') })).id;
+          added.push(last);
           ok = todo.length;
           todo.forEach(done);
         } catch (e) {
@@ -156,6 +160,7 @@ export function openAdd(files: File[] = []) {
           r.state.textContent = '저장하는 중';
           try {
             last = (await saveNew([r.p], patch(r))).id;
+            added.push(last);
             ok++;
             done(r);
           } catch (e) {
@@ -165,11 +170,12 @@ export function openAdd(files: File[] = []) {
         }
     })());
     busy.saving = false;
+    const drawn = drawNew(added);
     if (ok) void askPersist();
     refresh();
     if (ok === todo.length) {
       close();
-      toast(`기억 ${all.one.checked && ok > 1 ? 1 : ok}개를 담았습니다.`, { action: ['보기', () => (location.hash = `#/m/${last}`)] });
+      toast(`기억 ${all.one.checked && ok > 1 ? 1 : ok}개를 담았습니다.${drawn ? ' 주변도 그립니다.' : ''}`, { action: ['보기', () => (location.hash = `#/m/${last}`)] });
     } else toast(`${ok}개를 담았고 ${todo.length - ok}개는 담지 못했습니다.`);
   }
   function done(r: Row) {
@@ -183,7 +189,7 @@ export function openAdd(files: File[] = []) {
   open = { add };
   void dialog('사진 담기', (c) => {
     close = () => c();
-    return [h('div', { class: 'scroll' }, drop, google, shared, list), foot];
+    return [h('div', { class: 'scroll' }, drop, autoDraw() && h('p', { class: 'mute' }, '담은 사진은 줄인 그림을 Cloudflare 로 보내 AI 가 주변까지 그립니다. 하루 무료 한도를 넘으면 다음 날 이어서 그립니다. 보관함에서 끌 수 있습니다.'), google, shared, list), foot];
   }, 'add hold').then(() => {
     rows.forEach((r) => URL.revokeObjectURL(r.url));
     open = null;
@@ -238,13 +244,15 @@ async function followPick({ id, uri, limit }: Pending) {
     googleBox?.replaceChildren(h('h3', {}, '구글 포토에서'), h('p', {}, '새 창에서 사진을 고르고 완료를 누르면 여기로 들어옵니다.'), h('div', { class: 'row' }, h('a', { class: 'btn', href: uri, target: '_blank', rel: 'noreferrer' }, '선택 창 다시 열기'), button('취소', () => ctl.abort(), 'link')));
     await waitForPick(id, ctl.signal);
     toast('고른 사진을 받는 중', { stay: true });
+    const added: string[] = [];
     const r = await awake(importPicked(id, limit, googleIds(), (t) => toast(t, { stay: true }), async (b, sourceId, date) => {
       const p = await prepare(b, `google-${toLocal(date).slice(0, 10)}.jpg`);
       p.asset.capturedAt = date;
-      await saveNew([p], { source: 'google', sourceId, capturedAt: date, dateSource: 'google' });
+      added.push((await saveNew([p], { source: 'google', sourceId, capturedAt: date, dateSource: 'google' })).id);
     }));
+    const drawn = drawNew(added);
     if (r.added) void askPersist();
-    toast([`기억 ${r.added}개를 담았습니다.`, r.skipped && `이미 있는 ${r.skipped}장은 건너뛰었습니다.`, r.videos && `동영상 ${r.videos}개는 제외했습니다.`, r.failed && `${r.failed}장은 실패했습니다.`].filter(Boolean).join(' '));
+    toast([`기억 ${r.added}개를 담았습니다.`, drawn && '주변도 그립니다.', r.skipped && `이미 있는 ${r.skipped}장은 건너뛰었습니다.`, r.videos && `동영상 ${r.videos}개는 제외했습니다.`, r.failed && `${r.failed}장은 실패했습니다.`].filter(Boolean).join(' '));
   } catch (e) {
     keep = e instanceof Expired;
     if ((e as Error).name !== 'AbortError') toast(explain(e), { stay: keep });

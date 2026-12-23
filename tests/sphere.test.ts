@@ -26,12 +26,12 @@ function setup(over: Partial<SphereEnv> = {}) {
   const run = vi.fn(async (_m: string, _i: unknown): Promise<unknown> => ({ image: btoa('\xff\xd8img') }));
   return { run, kv: l.kv, env: { AI: { run }, BUDGET: l.ns, OWNER_CODE: CODE, ...over } as SphereEnv };
 }
-const draw = (o: { host?: string; code?: string; origin?: string; job?: string; body?: Blob } = {}) => {
+const draw = (o: { host?: string; origin?: string; job?: string; body?: Blob } = {}) => {
   const host = o.host ?? 'https://memory.example';
   const f = new FormData();
   f.set('job', o.job ?? 'side');
   f.set('image', o.body ?? new Blob(['x'], { type: 'image/jpeg' }), 'v.jpg');
-  return new Request(`${host}/api/sphere/draw`, { method: 'POST', body: f, headers: { origin: o.origin ?? host, 'x-owner-code': o.code ?? CODE } });
+  return new Request(`${host}/api/sphere/draw`, { method: 'POST', body: f, headers: { origin: o.origin ?? host } });
 };
 afterEach(() => vi.useRealTimers());
 
@@ -74,7 +74,7 @@ describe('무료 한도', () => {
   it('UTC 날짜가 바뀌어야 다시 차고, 시계가 뒤로 가면 차지 않는다', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-12-23T23:59:00Z') });
     const { env, run } = setup();
-    const left = async () => ((await (await sphere(new Request('https://memory.example/api/sphere/status', { headers: { 'x-owner-code': CODE } }), env)).json()) as { photos: number }).photos;
+    const left = async () => ((await (await sphere(new Request('https://memory.example/api/sphere/status'), env)).json()) as { photos: number }).photos;
     const all = Math.floor(CAP.live / PHOTO_COST);
     expect(await left()).toBe(all);
     for (let i = 0; i < 60; i++) await sphere(draw(), env);
@@ -85,14 +85,13 @@ describe('무료 한도', () => {
     expect(await left()).toBe(all);
     expect(run).toHaveBeenCalledTimes(Math.floor(CAP.live / DRAW_COST));
   });
-  it('암호, 출처, 형식이 맞지 않으면 한도를 쓰지 않는다', async () => {
+  it('출처, 형식, 설정이 맞지 않으면 한도를 쓰지 않는다', async () => {
     const { env, run, kv } = setup();
-    expect((await sphere(draw({ code: 'wrong' }), env)).status).toBe(401);
     expect((await sphere(draw({ origin: 'https://evil.example' }), env)).status).toBe(403);
     for (const job of ['big', 'toString', '__proto__']) expect((await sphere(draw({ job }), env)).status).toBe(400);
     expect((await sphere(draw({ body: new Blob(['x'], { type: 'image/svg+xml' }) }), env)).status).toBe(400);
     expect((await sphere(draw({ body: new Blob([new Uint8Array(700_000)], { type: 'image/jpeg' }) }), env)).status).toBe(400);
-    for (const OWNER_CODE of [undefined, '', 'short']) expect((await sphere(draw({ code: OWNER_CODE ?? '' }), { ...env, OWNER_CODE })).status).toBe(503);
+    for (const OWNER_CODE of [undefined, '', 'short']) expect((await sphere(draw(), { ...env, OWNER_CODE })).status).toBe(503);
     expect(run).not.toHaveBeenCalled();
     expect(kv.size).toBe(0);
   });

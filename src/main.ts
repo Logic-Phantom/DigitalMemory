@@ -9,6 +9,7 @@ import { applyTheme } from './data/settings';
 import { openAdd, resumeGoogle, watchDrops } from './ui/add';
 import { openDetail, setSequence, type Detail } from './ui/detail';
 import { button, h, icon, toast } from './ui/dom';
+import { start as drawWaiting } from './ui/drawing';
 import { runMigration } from './ui/migration';
 import { insideView } from './ui/inside';
 import { libraryView } from './ui/library';
@@ -123,9 +124,17 @@ async function start() {
   // 이전 버전의 기억을 먼저 옮겨야 첫 화면이 비어 보이지 않는다
   await runMigration();
   if (import.meta.env.DEV) Object.assign(window, { __dm: { openAdd, repo: await import('./data/repo') } });
+  // 암호 화면의 문을 지나 들어왔으면 그 빛에서 이어지듯 밝아진다(door.html)
+  if (sessionStorage.getItem('dm.enter')) {
+    sessionStorage.removeItem('dm.enter');
+    document.body.classList.add('arrive');
+  }
   route();
   watchDrops();
   resumeGoogle();
+  drawWaiting();
+  // 암호는 이제 들어올 때 서버가 쿠키로 확인하므로 예전에 적어 둔 값은 지운다
+  localStorage.removeItem('dm.owner');
   void purgeExpired().catch((e) => console.warn('[digital-memory] 휴지통 비우기 실패', e));
 }
 void start().catch((e) => toast(explain(e), { stay: true }));

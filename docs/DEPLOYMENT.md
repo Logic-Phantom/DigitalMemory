@@ -35,8 +35,23 @@ npm run deploy
 모델을 `public/models` 에 받고(처음 약 400MB), 빌드하고, Workers 에 올립니다. 이미 받은 모델은 다시 받지 않습니다.
 
 - 쓰는 것은 Workers 정적 파일과 작은 Worker 하나, 주변 그리기용 Workers AI 와 한도를 세는 Durable Object 하나입니다. R2, KV, D1 은 쓰지 않습니다.
-- 정적 파일 요청은 무료이고 Worker 는 `/api/*` 에서만 돕니다. 한도는 [Cloudflare 요금표](https://developers.cloudflare.com/workers/platform/pricing/)에서 확인하세요.
+- 암호를 확인하려고 모든 요청이 Worker 를 거칩니다. Workers Free 는 하루 10만 번까지이고, 넘으면 요금 없이 그날만 멈춥니다. 한도는 [Cloudflare 요금표](https://developers.cloudflare.com/workers/platform/pricing/)에서 확인하세요.
 - 파일 하나는 25MiB 까지라 큰 모델은 나누어 올립니다.
+
+### 입장 암호
+
+**정하지 않으면 사이트가 닫힌 채로 뜹니다.** 8자 이상으로 정해 넣습니다.
+
+```powershell
+npx wrangler secret put OWNER_CODE
+```
+
+- 암호를 넣기 전에는 서버가 앱 코드, 모델, API 를 내주지 않습니다. 암호 화면과 그 스타일, 글꼴만 보입니다(`worker/door.ts`).
+- 한 번 넣은 브라우저는 90일 동안 다시 묻지 않습니다. `보관함 > 잠그고 나가기`로 바로 잠글 수 있습니다.
+- 암호를 바꾸면 들어와 있던 모든 브라우저가 다시 넣어야 합니다.
+- 한 곳(IP)에서 하루 20번까지 넣어 볼 수 있고, 오전 9시에 다시 찹니다.
+- 기억은 원래 각 브라우저에만 있으므로 다른 기기에서 암호를 넣어도 내 사진이 보이지는 않습니다.
+- `npm run dev` 로 연 개발 서버는 이 PC 에서만 열리므로 묻지 않습니다. 빌드본은 `npm run preview` 로 확인합니다.
 
 처음 올릴 때만 구글 포토용 값을 넣습니다. 구글 포토를 쓰지 않으면 건너뛰어도 됩니다.
 
@@ -48,12 +63,6 @@ npx wrangler secret put GOOGLE_CLIENT_SECRET
 ```
 ```powershell
 npx wrangler secret put SESSION_KEY
-```
-
-주변 그리기를 켜려면 [암호](INSIDE.md#켜기)도 넣습니다. 넣지 않으면 그 기능만 꺼진 채로 돕니다.
-
-```powershell
-npx wrangler secret put OWNER_CODE
 ```
 
 구글 콘솔의 승인된 리디렉션 URI 에 `https://<배포 주소>/api/google/callback` 도 넣습니다.

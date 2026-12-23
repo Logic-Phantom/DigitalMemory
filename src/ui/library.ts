@@ -5,11 +5,12 @@ import { exportJson, exportZip, inspect, pick, restore, verifyStore, type Scope 
 import { explain, getMeta, setMeta } from '../data/db';
 import type { MigrationReport } from '../data/migrate';
 import { memories, onChange, purge, putMemories, trashed } from '../data/repo';
-import { setShowPlace, setTheme, showPlace, theme, type Theme } from '../data/settings';
+import { autoDraw, setAutoDraw, setShowPlace, setTheme, showPlace, theme, type Theme } from '../data/settings';
 import { askPersist, size, usage } from '../data/storage';
 import type { MemoryRecord } from '../data/types';
 import { prepareModel } from './consent';
 import { awake, button, confirm, dialog, fmtDate, h, saveAs, toast } from './dom';
+import { queue } from './drawing';
 import { release, strip } from './photo';
 import { runMigration } from './migration';
 import type { View } from './view';
@@ -63,6 +64,12 @@ export function libraryView(): View {
         h('div', { class: 'opts' },
           h('label', {}, '밝기', h('select', { onchange: (e: Event) => setTheme((e.target as HTMLSelectElement).value as Theme) }, ([['auto', '기기 설정 따르기'], ['light', '밝게'], ['dark', '어둡게']] as const).map(([v, t]) => h('option', { value: v, selected: theme() === v }, t)))),
           h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: showPlace(), onchange: (e: Event) => setShowPlace((e.target as HTMLInputElement).checked) }), '장소와 좌표 보이기'))),
+      h('section', {}, h('h2', {}, '주변 그리기'),
+        h('p', {}, '담은 사진의 줄인 그림을 Cloudflare 로 보내 AI 가 사진 바깥을 그립니다. 하루 무료 한도 안에서만 그리고, 남은 사진은 다음 날 앱을 열었을 때 이어서 그립니다.'),
+        h('div', { class: 'opts' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: autoDraw(), onchange: (e: Event) => setAutoDraw((e.target as HTMLInputElement).checked) }), '새로 담는 사진은 저절로 그리기')),
+        queue.size > 0 && h('div', { class: 'row' }, h('span', { class: 'mute' }, `차례를 기다리는 사진 ${queue.size}장`), button('기다리는 사진 그리지 않기', () => (queue.clear(), void draw()), 'link'))),
+      h('section', {}, h('h2', {}, '잠그기'), h('p', {}, '이 브라우저에서 나갑니다. 다음에 들어올 때 암호를 다시 묻습니다. 담은 기억은 그대로 남습니다.'),
+        h('form', { method: 'post', action: '/api/door/out' }, h('button', { type: 'submit', class: 'btn' }, '잠그고 나가기'))),
       kept.length > 0 && h('section', {}, h('h2', {}, `따로 보관한 기억 ${kept.length}개`), strip(kept)),
       h('section', {}, h('h2', {}, `휴지통${bin.length ? ` ${bin.length}개` : ''}`), bin.length ? h('div', {}, h('p', { class: 'mute' }, '넣은 지 30일이 지나면 완전히 지워집니다.'), strip(bin), h('div', { class: 'row' }, button('모두 되살리기', () => void putMemories(bin.map(({ deletedAt: _, ...m }) => m as MemoryRecord)).then(() => toast('되살렸습니다.'))), button('휴지통 비우기', () => void emptyBin(bin), 'danger'))) : h('p', { class: 'mute' }, '비어 있습니다.')),
     ].filter(Boolean) as Node[]));

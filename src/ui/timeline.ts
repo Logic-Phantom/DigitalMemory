@@ -254,6 +254,6 @@ export function timeline(): View {
 const empty = () =>
   h('section', { class: 'first' },
     h('h1', {}, '사진을 담으면 여기에 시간순으로 놓입니다'),
-    h('p', {}, '촬영 날짜와 장소는 사진에 적힌 정보에서 읽습니다. 사진은 서버로 보내지 않고 이 브라우저에만 저장합니다.'),
+    h('p', {}, '촬영 날짜와 장소는 사진에 적힌 정보에서 읽습니다. 사진은 이 브라우저에만 저장합니다.'),
     h('div', { class: 'row' }, button('사진 담기', () => openAdd(), 'primary big'), h('a', { class: 'btn big', href: '#/library' }, '백업 파일에서 되살리기')),
     h('p', { class: 'mute' }, '사진·영상·음성 파일을 이 화면에 끌어다 놓아도 됩니다.'));

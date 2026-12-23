@@ -38,8 +38,10 @@ export function plan(ratio: number): Shot[] {
   // 원본이 화면에 넉넉히 걸려야 모델이 이어 그린다. 세로 사진은 폭이 좁아 더 조금씩 넓힌다
   const a = ratio >= 1 ? 48 : half + 6;
   const side = (deg: number): Shot => ({ job: 'side', yaw: deg * RAD, pitch: 0, tan: 1 });
-  const tilt = (job: 'up' | 'down'): Shot => ({ job, yaw: 0, pitch: ((job === 'up' ? 1 : -1) * Math.PI) / 4, tan: 1 });
-  return [tilt('up'), tilt('down'), side(a), side(-a), side(98), side(-98), { job: 'rest', yaw: Math.PI, pitch: 0, tan: 0 }, side(180)];
+  // 위는 더 젖혀 머리 꼭대기를 조금 넘긴다. 45도면 그림의 끝이 꼭대기에 걸려 이음매가 보인다
+  const up: Shot = { job: 'up', yaw: 0, pitch: 55 * RAD, tan: 1 };
+  const down: Shot = { job: 'down', yaw: 0, pitch: -45 * RAD, tan: 1 };
+  return [up, down, side(a), side(-a), side(98), side(-98), { job: 'rest', yaw: Math.PI, pitch: 0, tan: 0 }, side(180)];
 }
 /** 오래 걸리는 계산 사이에 화면이 멈추지 않게 한 번씩 쉰다. setTimeout 은 다른 탭을 보는 동안 1초씩 늦어져 쓰지 않는다 */
 const breathe = () =>
@@ -59,9 +61,20 @@ export class Surround {
   /** 남은 곳을 rest 로 채운 뒤에는 빈 곳이 없다 */
   private filled = false;
 
+  /** 붙일 때 섞을 폭. 무늬가 적은 높은 하늘은 넓게 섞어 이음매를 숨기고, 원본이 있는 높이에서는 좁게 둔다 */
+  private feather(): Float32Array {
+    const near = blur(this.known, MW, MH, 14);
+    const wide = blur(this.known, MW, MH, 44);
+    for (let y = 0; y < MH / 2; y++) {
+      const t = clamp((90 - ((y + 0.5) / MH) * 180 - 36) / 14, 0, 1);
+      if (t) for (let x = 0; x < MW; x++) near[y * MW + x] = near[y * MW + x]! * (1 - t) + wide[y * MW + x]! * t;
+    }
+    return near;
+  }
+
   /** 그림을 그 방향에 붙인다. 이미 있던 곳은 가장자리에서만 부드럽게 섞는다 */
   async paste(img: Pixels, yaw: number, pitch: number, tx: number, ty: number) {
-    const keep = blur(this.known, MW, MH, 14);
+    const keep = this.feather();
     const seen = new Uint8Array(MW * MH);
     const { data, width: w, height: h } = img;
     const [cy, sy, cp, sp] = [Math.cos(yaw), Math.sin(yaw), Math.cos(pitch), Math.sin(pitch)];
@@ -139,7 +152,34 @@ export class Surround {
     const m = Float32Array.from(have);
     if (this.filled) return { img: pack(rgb, size, size), have };
     for (let k = 0; k < n; k++) if (!have[k]) rgb.fill(0, k * 3, k * 3 + 3);
+    if (s.job === 'up') {
+      this.skyTone(rgb, have, s, size);
+      return { img: pack(rgb, size, size), have };
+    }
     return { img: pack(spread(rgb, m, size, size), size, size), have };
+  }
+
+  /** 위를 볼 때의 빈 곳. 둘레 색을 그냥 번지게 하면 땅과 건물 색이 하늘에 섞이므로, 하늘 끝의 색만 위로 늘린다 */
+  private skyTone(rgb: Float32Array, have: Uint8Array, s: Shot, size: number) {
+    const H = 128;
+    const { data } = this.lookAround(H).img;
+    const [cy, sy, cp, sp] = [Math.cos(s.yaw), Math.sin(s.yaw), Math.cos(s.pitch), Math.sin(s.pitch)];
+    for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
+      const k = j * size + i;
+      if (have[k]) continue;
+      const x = (((i + 0.5) / size) * 2 - 1) * s.tan;
+      const y = (1 - ((j + 0.5) / size) * 2) * s.tan;
+      const f = cp - y * sp;
+      const lon = Math.atan2(x * cy + f * sy, f * cy - x * sy);
+      const lat = Math.atan2(y * cp + sp, Math.hypot(x, f));
+      // 펼친 그림은 뒤쪽이 가운데다
+      const px = ((lon / Math.PI / 2 + 1) * 2 * H - 0.5 + 2 * H) % (2 * H);
+      const py = clamp((0.5 - lat / Math.PI) * H - 0.5, 0, H - 1);
+      const [x0, y0] = [Math.floor(px), Math.floor(py)];
+      const [x1, y1] = [(x0 + 1) % (2 * H), Math.min(H - 1, y0 + 1)];
+      const [fx, fy] = [px - x0, py - y0];
+      for (let c = 0; c < 3; c++) rgb[k * 3 + c] = (data[(y0 * 2 * H + x0) * 4 + c]! * (1 - fx) + data[(y0 * 2 * H + x1) * 4 + c]! * fx) * (1 - fy) + (data[(y1 * 2 * H + x0) * 4 + c]! * (1 - fx) + data[(y1 * 2 * H + x1) * 4 + c]! * fx) * fy;
+    }
   }
 
   /** 뒤쪽이 가운데 오게 펼친 그림. 가로는 세로의 두 배 */
@@ -164,8 +204,9 @@ export class Surround {
   }
   /** 펼친 그림으로 또렷하지 않은 곳을 모두 채운다 */
   async pasteAround(img: Pixels) {
-    const keep = blur(this.known, MW, MH, 14);
+    const keep = this.feather();
     const { rgba, known } = this;
+    softPole(img);
     const { data, width: w, height: h } = img;
     for (let j = 0; j < PANO_H; j++) {
       if (j % 64 === 0) await breathe();
@@ -239,6 +280,26 @@ export function matchTone(out: Pixels, ref: Pixels, have: Uint8Array) {
   }
 }
 
+/** 펼친 그림의 꼭대기는 한 점으로 모이므로 가로 무늬가 부챗살처럼 보인다. 위로 갈수록 모이는 만큼 가로로 흐린다 */
+export function softPole({ data, width: w, height: h }: Pixels) {
+  const row = new Float32Array(w * 3);
+  for (let y = 0; y < h / 4; y++) {
+    const lat = (0.5 - (y + 0.5) / h) * Math.PI;
+    const r = Math.min((w >> 1) - 1, Math.round(w * 0.012 * (1 / Math.cos(lat) - Math.SQRT2)));
+    if (r < 1) continue;
+    const o = y * w * 4;
+    for (let c = 0; c < 3; c++) {
+      let s = 0;
+      for (let x = -r; x <= r; x++) s += data[o + ((x + w) % w) * 4 + c]!;
+      for (let x = 0; x < w; x++) {
+        row[x * 3 + c] = s / (2 * r + 1);
+        s += data[o + ((x + r + 1) % w) * 4 + c]! - data[o + ((x - r + w) % w) * 4 + c]!;
+      }
+    }
+    for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) data[o + x * 4 + c] = row[x * 3 + c]!;
+  }
+}
+
 function pack(rgb: Float32Array, width: number, height: number): Pixels {
   const data = new Uint8ClampedArray(width * height * 4).fill(255);
   for (let i = 0; i < width * height; i++) for (let c = 0; c < 3; c++) data[i * 4 + c] = rgb[i * 3 + c]!;
@@ -289,17 +350,29 @@ function hint(rgb: Float32Array, have: Uint8Array, w: number, h: number): Float3
     const edge = new Int32Array(w).fill(-1);
     const tone = new Float32Array(w * 3);
     const mean = [0, 0, 0];
+    const lum = new Float32Array(w);
+    // 하늘은 끝의 색만 본다. 깊이 보면 나무와 지붕 색이 섞인다
+    const deep = down ? 6 : 2;
     let n = 0;
     for (let x = 0; x < w; x++) {
       for (let k = 0; k < h / 2 && edge[x]! < 0; k++) if (have[(down ? h - 1 - k : k) * w + x]) edge[x] = k;
       if (edge[x]! < 0) continue;
-      n++;
       for (let c = 0; c < 3; c++) {
         let v = 0;
-        for (let k = 0; k < 6; k++) v += rgb[((down ? h - 1 - edge[x]! - k : edge[x]! + k) * w + x) * 3 + c]! / 6;
+        for (let k = 0; k < deep; k++) v += rgb[((down ? h - 1 - edge[x]! - k : edge[x]! + k) * w + x) * 3 + c]! / deep;
         tone[x * 3 + c] = v;
-        mean[c]! += v;
+        lum[x]! += v / 3;
       }
+    }
+    // 위쪽 끝에 걸린 나무, 건물은 하늘보다 어둡다. 밝은 기둥만 하늘로 친다. 원본의 옆 모서리처럼 낮은 곳의 끝도 덜 믿는다
+    const seen = [...edge.keys()].filter((x) => edge[x]! >= 0);
+    const bright = seen.map((x) => lum[x]!).sort((a, b) => a - b)[Math.floor(seen.length * 0.85)] ?? 0;
+    const high = Math.min(...seen.map((x) => edge[x]!));
+    const trust = (x: number) => (down ? 1 : (lum[x]! > bright * 0.8 ? 1 : 0.002) / (1 + ((edge[x]! - high) / h) * 40));
+    for (const x of seen) {
+      const t = trust(x);
+      n += t;
+      for (let c = 0; c < 3; c++) mean[c]! += tone[x * 3 + c]! * t;
     }
     if (!n) continue;
     for (let x = 0; x < w; x++) {
@@ -309,8 +382,15 @@ function hint(rgb: Float32Array, have: Uint8Array, w: number, h: number): Float3
       for (let d = -24; d <= 24; d += 2) {
         const i = (x + d + w) % w;
         if (edge[i]! < 0) continue;
-        q++;
-        for (let c = 0; c < 3; c++) near[c]! += tone[i * 3 + c]!;
+        // 먼 기둥은 조금씩만 섞어야 부챗살 같은 경계가 없다
+        const t = down ? 1 : trust(i) * (1 - Math.abs(d) / 26);
+        q += t;
+        for (let c = 0; c < 3; c++) near[c]! += tone[i * 3 + c]! * t;
+      }
+      if (!down) {
+        // 가까이에 하늘이 없으면 전체 하늘색으로 채운다
+        q += 0.15;
+        for (let c = 0; c < 3; c++) near[c]! += (mean[c]! / n) * 0.15;
       }
       const top = edge[x]! < 0 ? 0 : edge[x]!;
       for (let k = 0; k < top; k++) {
@@ -381,9 +461,6 @@ export function spread(rgb: Float32Array, m: Float32Array, w: number, h: number)
 }
 
 // ---------- 브라우저와 서버 ----------
-const CODE = 'dm.owner';
-export const ownerCode = () => localStorage.getItem(CODE) ?? '';
-export const setOwnerCode = (v: string) => (v ? localStorage.setItem(CODE, v) : localStorage.removeItem(CODE));
 export interface Quota {
   photos: number;
   perDay: number;
@@ -391,12 +468,12 @@ export interface Quota {
 export class DrawError extends Error {
   constructor(readonly code: string) {
     super(
-      { daily_limit: '오늘 무료로 그릴 수 있는 양을 다 썼습니다. 내일 오전 9시 뒤에 이어서 할 수 있습니다.', locked: '암호가 맞지 않습니다.', not_configured: '이 서버에는 주변 그리기가 켜져 있지 않습니다.', budget_unavailable: '무료 한도를 확인하지 못해 그리지 않았습니다.' }[code] ?? '그림을 받지 못했습니다. 잠시 뒤 이어서 해 보세요.',
+      { daily_limit: '오늘 무료로 그릴 수 있는 양을 다 썼습니다. 내일 오전 9시 뒤에 이어서 할 수 있습니다.', locked: '들어온 지 오래되어 잠겼습니다. 새로 고침해 암호를 다시 넣어 주세요.', not_configured: '이 서버에는 주변 그리기가 켜져 있지 않습니다.', budget_unavailable: '무료 한도를 확인하지 못해 그리지 않았습니다.' }[code] ?? '그림을 받지 못했습니다. 잠시 뒤 이어서 해 보세요.',
     );
   }
 }
 async function call(path: string, body?: FormData): Promise<Response> {
-  const r = await fetch(`/api/sphere/${path}`, { ...(body ? { method: 'POST', body } : {}), headers: { 'x-owner-code': ownerCode() } }).catch(() => null);
+  const r = await fetch(`/api/sphere/${path}`, body ? { method: 'POST', body } : {}).catch(() => null);
   if (!r) throw new DrawError('offline');
   if (!r.ok) throw new DrawError(((await r.json().catch(() => ({}))) as { error?: string }).error ?? 'draw_failed');
   return r;

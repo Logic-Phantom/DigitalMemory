@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fafafa" />
+    <meta name="robots" content="noindex" />
+    <title>Digital Memory</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/ui/door.css" />
+    <script>
+      // 앱에서 고른 밝기를 그대로 따른다
+      try {
+        var t = localStorage.getItem('dm.theme') || 'auto';
+        document.documentElement.dataset.theme = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="door">
+    <header class="top"><span class="brand">Digital Memory</span></header>
+    <main class="d-front">
+      <div class="d-scene" aria-hidden="true">
+        <div class="d-wall"></div>
+        <div class="d-floor"></div>
+        <div class="d-shine"></div>
+        <div class="d-frame">
+          <div class="d-way">
+            <div class="d-room"><div class="d-lights"></div><div class="d-ground"></div><div class="d-art a"></div><div class="d-art b"></div><div class="d-art c"></div></div>
+            <div class="d-leaf l"><i></i><i></i><b></b></div>
+            <div class="d-leaf r"><i></i><i></i><b></b></div>
+          </div>
+        </div>
+      </div>
+      <form class="d-panel fields" method="post" action="/api/door/in">
+        <span class="d-lamp" aria-hidden="true"></span>
+        <h1>암호를 넣으면 문이 열립니다</h1>
+        <p class="mute">주인만 들어갈 수 있는 전시실입니다. 이 브라우저에서는 90일 동안 다시 묻지 않습니다.</p>
+        <input type="text" name="username" value="digital-memory" autocomplete="username" hidden readonly />
+        <label>암호 <input type="password" name="code" autocomplete="current-password" required autofocus aria-describedby="note" /></label>
+        <p class="warn" id="note" role="alert"><!--note--></p>
+        <button class="btn primary" type="submit">들어가기</button>
+      </form>
+      <div class="d-light" aria-hidden="true"></div>
+    </main>
+    <script>
+      // 스크립트가 없어도 폼은 그대로 동작한다. 있으면 페이지를 넘기지 않고 확인해 문을 연다
+      (function () {
+        var form = document.querySelector('form');
+        var note = document.getElementById('note');
+        var input = form.elements.code;
+        var button = form.querySelector('button');
+        var texts = { wrong: '암호가 맞지 않습니다.', many: '너무 여러 번 틀렸습니다. 내일 오전 9시 뒤에 다시 해 주세요.', error: '암호를 확인하지 못했습니다. 잠시 뒤 다시 해 주세요.' };
+        var cls = document.body.classList;
+        if (note.textContent.trim()) cls.add('no');
+        input.addEventListener('input', function () { cls.remove('no'); });
+        // 뒤로 가기로 돌아왔을 때 열린 채로 멈춰 있지 않게 한다
+        addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (button.disabled) return;
+          button.disabled = true;
+          note.textContent = '';
+          cls.remove('no');
+          fetch(form.action, { method: 'POST', body: new URLSearchParams(new FormData(form)) })
+            .then(function (r) {
+              var why = new URL(r.url).searchParams.get('door');
+              if (why || !r.ok) throw why || 'error';
+              open();
+            })
+            .catch(function (why) {
+              button.disabled = false;
+              note.textContent = texts[why] || texts.error;
+              void document.body.offsetWidth;
+              cls.add('no');
+              input.select();
+              input.focus();
+            });
+        });
+        function open() {
+          var enter = function () { location.replace('/' + location.hash); };
+          try { sessionStorage.setItem('dm.enter', '1'); } catch (e) {}
+          input.blur();
+          if (matchMedia('(prefers-reduced-motion: reduce)').matches) return enter();
+          cls.add('open');
+          setTimeout(enter, 3300);
+        }
+      })();
+    </script>
+  </body>
+</html>
