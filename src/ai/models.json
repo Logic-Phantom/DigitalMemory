@@ -1,0 +1,102 @@
+[
+  {
+    "key": "text",
+    "id": "Xenova/multilingual-e5-small",
+    "name": "의미 검색",
+    "note": "제목·이야기·장소를 한국어 뜻으로 찾고 관련 기억을 이어 줍니다.",
+    "base": "intfloat/multilingual-e5-small",
+    "license": "MIT",
+    "url": "https://huggingface.co/intfloat/multilingual-e5-small",
+    "files": {
+      "config.json": 658,
+      "tokenizer.json": 17082730,
+      "tokenizer_config.json": 443,
+      "onnx/model_quantized.onnx": 118308185
+    },
+    "rev": "761b726dd34fb83930e26aab4e9ac3899aa1fa78"
+  },
+  {
+    "key": "image",
+    "id": "onnx-community/siglip2-base-patch16-224-ONNX",
+    "name": "사진 분류",
+    "note": "사진의 종류를 제안하고 분위기가 비슷한 사진을 찾습니다. 얼굴로 사람을 알아보지는 않습니다.",
+    "base": "google/siglip2-base-patch16-224",
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/google/siglip2-base-patch16-224",
+    "files": {
+      "config.json": 435,
+      "preprocessor_config.json": 394,
+      "onnx/vision_model_quantized.onnx": 94553333
+    },
+    "rev": "dedd1e35000301332db9d8d769b3c0f9d5af72ad"
+  },
+  {
+    "key": "speech",
+    "id": "onnx-community/whisper-base",
+    "name": "음성 받아쓰기",
+    "note": "녹음한 목소리를 글로 옮깁니다. 경량 모델이라 틀리는 곳이 있어 직접 고칠 수 있습니다.",
+    "base": "openai/whisper-base",
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/openai/whisper-base",
+    "files": {
+      "config.json": 2243,
+      "generation_config.json": 3832,
+      "preprocessor_config.json": 339,
+      "tokenizer.json": 2480466,
+      "tokenizer_config.json": 282682,
+      "onnx/encoder_model_quantized.onnx": 23201314,
+      "onnx/decoder_model_merged_quantized.onnx": 53693315
+    },
+    "rev": "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c"
+  },
+  {
+    "key": "llm",
+    "optional": true,
+    "webgpu": true,
+    "id": "onnx-community/Qwen3-0.6B-ONNX",
+    "name": "문장 요약 (실험)",
+    "note": "찾은 기억만 근거로 짧은 글을 씁니다. 작은 모델이라 어색하거나 틀린 문장이 나올 수 있습니다.",
+    "base": "Qwen/Qwen3-0.6B",
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/Qwen/Qwen3-0.6B",
+    "files": {
+      "config.json": 912,
+      "generation_config.json": 219,
+      "tokenizer.json": 9117040,
+      "tokenizer_config.json": 10369,
+      "onnx/model_q4f16.onnx": 569789750
+    },
+    "rev": "79346d370dfae34801d26993fda9ae2372900fd0"
+  },
+  {
+    "key": "depth",
+    "id": "onnx-community/depth-anything-v2-small",
+    "rev": "4472b7362082ad9968fee890ca0f1e5aca36b93d",
+    "name": "입체 걷기 · 깊이",
+    "note": "사진 한 장의 깊이를 추정합니다.",
+    "base": "depth-anything/Depth-Anything-V2-Small",
+    "license": "Apache-2.0",
+    "url": "https://huggingface.co/onnx-community/depth-anything-v2-small",
+    "files": {
+      "config.json": 38,
+      "preprocessor_config.json": 461,
+      "onnx/model_fp16.onnx": 49642442,
+      "onnx/model_quantized.onnx": 27258801
+    }
+  },
+  {
+    "key": "segment",
+    "id": "Xenova/segformer-b0-finetuned-ade-512-512",
+    "rev": "d3e5499fa8701ff0453ca940a8dfeae39b2f1504",
+    "name": "입체 걷기 · 영역",
+    "note": "하늘·물·나무 영역을 나눕니다.",
+    "base": "nvidia/segformer-b0-finetuned-ade-512-512",
+    "license": "NVIDIA SegFormer (비상업용)",
+    "url": "https://github.com/NVlabs/SegFormer/blob/master/LICENSE",
+    "files": {
+      "config.json": 6957,
+      "preprocessor_config.json": 373,
+      "onnx/model_quantized.onnx": 4418863
+    }
+  }
+]

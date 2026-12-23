@@ -70,8 +70,27 @@ export class World {
     this.vignette.frustumCulled = false;
     this.vignette.renderOrder = 99;
     this.scene.add(this.vignette);
-    addEventListener('resize', () => this.resize());
+    addEventListener('resize', this.onResize);
     this.resize();
+  }
+
+  private onResize = () => this.resize();
+  private raf = 0;
+  /** 화면을 떠날 때 그래픽 메모리를 돌려준다 */
+  dispose() {
+    cancelAnimationFrame(this.raf);
+    this.raf = -1;
+    removeEventListener('resize', this.onResize);
+    this.memories = [];
+    this.photos.forEach((p) => p.dispose());
+    this.photos.clear();
+    this.scene.traverse((o) => {
+      if (!(o instanceof THREE.Mesh || o instanceof THREE.Points)) return;
+      o.geometry.dispose();
+      for (const m of [o.material].flat() as THREE.Material[]) m.dispose();
+    });
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
   }
 
   private resize() {
@@ -108,14 +127,15 @@ export class World {
 
   start() {
     const loop = (now: number) => {
+      if (this.raf < 0) return;
       const raw = (now - this.last) / 1000;
       this.last = now;
       this.adapt(raw);
       this.step(clamp(raw, 0.001, 0.05));
-      requestAnimationFrame(loop);
+      if (this.raf >= 0) this.raf = requestAnimationFrame(loop);
     };
     this.last = performance.now();
-    requestAnimationFrame(loop);
+    this.raf = requestAnimationFrame(loop);
   }
 
   /** 프레임이 계속 밀리면 해상도를 낮추고, 여유가 있으면 되돌린다 */
