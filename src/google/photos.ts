@@ -1,6 +1,4 @@
 // 구글 포토에서 고른 사진 가져오기
-import type { Memory } from '../data/types';
-import { importPhoto } from '../data/import';
 
 export interface GoogleStatus {
   configured: boolean;
@@ -52,13 +50,16 @@ export function sample<T>(list: T[], n: number, random: () => number = Math.rand
   return a.slice(0, n);
 }
 
-/** @param limit 무작위로 가져올 장수. 0이면 고른 사진 전부 */
-export async function importPicked(id: string, limit: number, have: Set<string>, say: (s: string) => void, onOne: (m: Memory) => void): Promise<{ added: number; skipped: number; failed: number; videos: number }> {
+/**
+ * @param save 받은 사진을 저장하는 일. 저장 방식은 부르는 쪽이 정한다
+ * @param limit 무작위로 가져올 장수. 0이면 고른 사진 전부
+ */
+export async function importPicked(id: string, limit: number, have: Set<string>, say: (s: string) => void, save: (photo: Blob, sourceId: string, date: number) => Promise<unknown>): Promise<{ added: number; skipped: number; failed: number; videos: number }> {
   const { items, videos } = await call<{ items: { id: string; date: string; baseUrl: string }[]; videos: number }>(`/sessions/${id}/items`);
   const fresh = items.filter((i) => !have.has(i.id));
   const todo = sample(fresh, limit);
   const out = { added: 0, skipped: items.length - fresh.length, failed: 0, videos };
-  // 구글 연결과 원본 주소는 약 60분 뒤 만료되므로 느린 AI 분석과 따로 네 장씩 먼저 모두 받아 둔다
+  // 구글 연결과 원본 주소는 약 60분 뒤 만료되므로 저장과 따로 네 장씩 먼저 모두 받아 둔다
   const get = async (i: (typeof todo)[number]) => {
     const r = await fetch('/api/google/media', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ baseUrl: i.baseUrl }) });
     if (r.status === 401) throw new Expired('구글 연결이 만료됐습니다. 다시 연결하면 이어서 가져옵니다.');
@@ -75,7 +76,9 @@ export async function importPicked(id: string, limit: number, have: Set<string>,
   for (let k = 0; k < todo.length; k++) {
     const i = todo[k]!;
     try {
-      onOne(await importPhoto(await blobs[k]!, { source: 'google', sourceId: i.id, date: Date.parse(i.date), say: (s) => say(`${k + 1}/${todo.length} · ${s}`) }));
+      const b = await blobs[k]!;
+      say(`${k + 1}/${todo.length} 저장하는 중`);
+      await save(b, i.id, Date.parse(i.date));
       out.added++;
     } catch (e) {
       if (e instanceof Expired) throw e;

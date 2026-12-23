@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sample } from '../src/google/photos';
-import worker, { SCOPE, isGooglePhotoUrl, seal, unseal, type Env } from '../worker/index';
+import worker, { SCOPE, isGooglePhotoUrl, seal, unseal, type Env } from '../worker/app';
 
 const env: Env = { GOOGLE_CLIENT_ID: 'cid', GOOGLE_CLIENT_SECRET: 'sec', SESSION_KEY: btoa('k'.repeat(32)) };
 const O = 'http://localhost:5180';
