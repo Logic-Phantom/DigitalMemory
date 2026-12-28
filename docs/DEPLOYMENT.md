@@ -22,7 +22,7 @@ npm test
 npm run build
 ```
 
-`npm run build` 는 타입 검사를 함께 합니다. ESLint 설정은 없습니다.
+`npm run build` 는 타입 검사를 함께 합니다. ESLint 설정은 없습니다. 무엇을 검사하는지는 [TESTING.md](TESTING.md)에 있습니다.
 
 빌드한 결과를 배포 전에 보려면 `npm run preview` 를 씁니다. Worker 까지 실제 런타임으로 돌므로 배포하기 전에 한 번 열어 보세요.
 
@@ -66,6 +66,14 @@ npx wrangler secret put SESSION_KEY
 ```
 
 구글 콘솔의 승인된 리디렉션 URI 에 `https://<배포 주소>/api/google/callback` 도 넣습니다.
+
+### 보안 머리말
+
+배포본의 앱 응답에는 연결할 수 있는 곳을 묶는 정책(CSP)이 붙습니다(`worker/headers.ts`). 새 외부 주소를 쓰는 기능을 더하면 이 파일에도 넣어야 합니다. 개발 서버에는 붙지 않으므로 `npm run preview` 로 확인하세요.
+
+### 이번 버전을 처음 올릴 때
+
+DB 구조가 버전 2로 오르고, 그 뒤에는 이전 앱이 그 DB 를 열지 못합니다. **올리기 전에 지금 쓰는 브라우저마다 백업을 만드세요.** 자세한 것은 [MIGRATION.md](MIGRATION.md)에 있습니다.
 
 ## 주의
 

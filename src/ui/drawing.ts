@@ -1,8 +1,8 @@
 // 주변 그리기를 앱에 잇는다. 어느 화면에 있든 뒤에서 한 장씩 그린다.
-import { DrawError, Drawing, quota } from '../ai/surround';
+import { DrawError, Drawing, PAINTER, quota } from '../ai/surround';
 import { Queue, type Turn } from '../ai/queue';
 import { explain } from '../data/db';
-import { bestFile, coverOf, getFile, memories, putSphere } from '../data/repo';
+import { bestFile, coverOf, getFile, memories, provenance, putDerived, putSphere } from '../data/repo';
 import { autoDraw } from '../data/settings';
 import { awake, toast } from './dom';
 import { nameOf } from './photo';
@@ -45,7 +45,7 @@ export const queue = new Queue({
       const out = await held.d.run((n, all) => step(`주변을 그리는 중 ${n + 1}/${all}`), () => photoOf(id)?.id !== a.id);
       held = null;
       if (!out || photoOf(id)?.id !== a.id) return false;
-      await putSphere(a.id, out);
+      await putSphere(a, out, PAINTER);
       return true;
     })()),
   done: (id) => {
@@ -53,7 +53,12 @@ export const queue = new Queue({
     const m = memories.get(id);
     toast(`${m ? nameOf(m) : '사진'}의 주변을 그렸습니다.`, { action: ['들어가기', () => (location.hash = `#/in/${id}`)] });
   },
-  failed: (_, e) => toast(e instanceof DrawError ? e.message : `주변을 그리지 못했습니다: ${explain(e)}`),
+  failed: (id, e) => {
+    const a = photoOf(id);
+    // 실패도 적어 두어 상세 화면에서 이 사진만 다시 그릴 수 있게 한다
+    if (a) void putDerived([provenance('sphere', a, PAINTER, { generationStatus: 'failed', error: explain(e) })]).catch(() => {});
+    toast(e instanceof DrawError ? e.message : `주변을 그리지 못했습니다: ${explain(e)}`);
+  },
   later: (when) => {
     clearTimeout(timer);
     // 무료 한도는 UTC 0시에 다시 찬다

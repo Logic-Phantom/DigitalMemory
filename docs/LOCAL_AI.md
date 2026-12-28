@@ -10,8 +10,8 @@
 | 사진 분류, 비슷한 사진 | SigLIP 2 base patch16-224, 사진 쪽만 (q8) | 90MB | WASM | Apache-2.0 |
 | 음성 받아쓰기 | Whisper base (q8) | 76MB | WASM | Apache-2.0 |
 | 문장 요약 (실험) | Qwen3 0.6B (q4f16) | 552MB | WebGPU f16 | Apache-2.0 |
-| 입체로 걷기: 깊이 | Depth Anything V2 Small | 26MB(WASM) 또는 47MB(WebGPU) | WebGPU, WASM | Apache-2.0 |
-| 입체로 걷기: 영역 | SegFormer B0 ADE20K | 4.2MB | WebGPU, WASM | NVIDIA, **비상업용** |
+| 입체로 만들기, 입체로 걷기: 깊이 | Depth Anything V2 Small | 26MB(WASM) 또는 47MB(WebGPU) | WebGPU, WASM | Apache-2.0 |
+| 입체로 만들기, 입체로 걷기: 영역 | SegFormer B0 ADE20K | 4.2MB | WebGPU, WASM | NVIDIA, **비상업용** |
 
 실행기(Transformers.js, ONNX Runtime Web)의 WASM 파일 약 26MB 도 처음 한 번 cdn.jsdelivr.net 에서 받습니다.
 
@@ -55,7 +55,11 @@ E5 는 관계없는 글끼리도 유사도가 0.8 안팎으로 나옵니다. '�
 
 ## 사진 분류
 
-- 미리 계산해 둔 라벨 23개(`src/ai/labels.json`)와 견주어 태그를 제안합니다. 사용자가 누른 것만 저장합니다.
+- 미리 계산해 둔 라벨 23개(`src/ai/labels.json`)와 견주어 태그를 제안합니다. `맞아요`를 누른 것만 태그가 되고, `아니에요`를 누른 것은 다시 제안하지 않습니다.
+- 찾기 화면에서 아직 읽지 않은 사진을 한꺼번에 읽을 수 있습니다. 멈췄다 이어 할 수 있고, 세 장 연속 실패하면 멈춥니다.
+- 모델은 맞는 갈래가 없어도 23개 중 하나를 고릅니다. 실제 사진 세 장으로 시험했을 때 붉은 계단을 '전시' 37%, 붉은 다리를 '전시' 28%로 잘못 읽었습니다. 그래서 찾기에는 확률이 50% 이상일 때만 씁니다. '건물', '마을', '풍경'처럼 여러 갈래에 걸친 말은 확률을 더해 봅니다(`src/data/search.ts` 의 `LOOK_SURE`, `WIDE`).
+- 계단이나 다리처럼 갈래에 없는 것은 찾지 못합니다. 제목이나 태그를 적어야 합니다.
+- 읽은 갈래와 확률은 찾기에도 쓰며, 결과에 '짐작'이라고 적습니다. 상세 화면의 `AI 분석`에서 지울 수 있습니다.
 - 얼굴을 찾거나 사람을 구별하지 않습니다.
 
 ## 문장 요약 (실험)

@@ -1,15 +1,19 @@
 // 기억 상세: 사진을 가장 크게, 이야기는 옆에
 import { transcribe } from '../ai/brain';
-import { lookalikes, loadVectors, similarity, suggest } from '../ai/semantic';
+import { madeBy } from '../ai/models';
+import { looksOf, lookalikes, loadVectors, similarity, suggest } from '../ai/semantic';
 import { explain } from '../data/db';
 import { attachTo, prepare } from '../data/import';
-import { active, bestFile, coverOf, edit, getFile, media, mediaOf, memories, onChange, purge, putMemories, removeMedia, touch, updateMedia } from '../data/repo';
+import { active, bestFile, coverOf, deleteLabels, deleteSphere, deleteWalk, derivedOf, edit, groupsOf, getFile, mediaOf, memories, onChange, purge, putMemories, putTranscript, removeMedia, touch } from '../data/repo';
+import { josa } from '../data/query';
 import { related } from '../data/search';
 import { showPlace } from '../data/settings';
 import { size } from '../data/storage';
-import type { Change, MediaAsset, MemoryRecord } from '../data/types';
+import { nearestPlace } from '../data/places';
+import type { Change, DerivedRecord, MediaAsset, MemoryRecord } from '../data/types';
 import { loadingText, prepareModel } from './consent';
 import { awake, button, confirm, dialog, fmtDate, fmtLong, fmtTime, h, hideToast, icon, iconButton, saveAs, splitList, toast, toLocal } from './dom';
+import { drawNow, queue } from './drawing';
 import { nameOf, photo, placeOf, release, strip } from './photo';
 import { zoomable } from './zoom';
 
@@ -156,6 +160,7 @@ export function openDetail(id: string, leave: () => void): { close: () => void }
         editing = false;
         void save({
           title: f.title.value.trim(), description: f.description.value.trim(), location: f.location.value.trim(), people: splitList(f.people.value), tags: splitList(f.tags.value), albums: splitList(f.albums.value), category: f.category.value.trim(), mood: f.mood.value.trim(),
+          ...(f.location.value.trim() !== m.location ? { placeSource: 'user' as const } : {}),
           ...(changed ? { capturedAt: new Date(f.date.value).getTime(), dateSource: 'user' as const } : {}),
         }).then(draw);
       },
@@ -222,7 +227,7 @@ export function openDetail(id: string, leave: () => void): { close: () => void }
         },
       }));
       if (!text) return toast('알아들을 수 있는 말소리가 없습니다.');
-      await updateMedia({ ...media.get(a.id)!, transcript: text });
+      await putTranscript(a.id, text, madeBy('speech'));
       toast(`받아 적었습니다 (${Math.round((performance.now() - t0) / 1000)}초). 틀린 곳은 눌러서 고치세요.`);
     } catch (e) {
       toast(`받아 적지 못했습니다: ${explain(e)}`);
@@ -233,9 +238,9 @@ export function openDetail(id: string, leave: () => void): { close: () => void }
   function sound(a: MediaAsset): HTMLElement {
     const player = h('audio', { controls: true, preload: 'none' });
     if (a.type === 'audio') void getFile(a.id, 'original').then((b) => b && (player.src = urlOf(b, panelUrls)));
-    const text = h('textarea', { value: a.transcript ?? '', rows: Math.min(8, Math.max(2, Math.ceil((a.transcript?.length ?? 0) / 32))), 'aria-label': '받아 적은 글', onchange: () => void updateMedia({ ...media.get(a.id)!, transcript: text.value.trim() }).then(() => toast('고친 글을 저장했습니다.')) });
+    const text = h('textarea', { value: a.transcript ?? '', rows: Math.min(8, Math.max(2, Math.ceil((a.transcript?.length ?? 0) / 32))), 'aria-label': '받아 적은 글', onchange: () => void putTranscript(a.id, text.value.trim()).then(() => toast('고친 글을 저장했습니다.')) });
     const go = button(a.transcript ? '다시 받아 적기' : '글로 받아 적기', () => void write(a, go), 'quiet');
-    return h('div', { class: 'sound' }, a.type === 'audio' ? player : h('p', { class: 'mute' }, '영상의 소리'), a.transcript !== undefined && text, h('div', { class: 'row' }, go, a.type === 'audio' && button('이 음성 지우기', () => void drop(a), 'link')));
+    return h('div', { class: 'sound' }, a.type === 'audio' ? player : h('p', { class: 'mute' }, '영상의 소리'), a.transcript !== undefined && text, a.transcript !== undefined && madeNote(derivedOf(a.id, 'transcript')), h('div', { class: 'row' }, go, a.type === 'audio' && button('이 음성 지우기', () => void drop(a), 'link')));
   }
   async function drop(a: MediaAsset) {
     if (await confirm('파일 지우기', `${a.fileName} (${size(a.fileSize)})을 이 기억에서 지웁니다. 되돌릴 수 없습니다.`, '지우기')) {
@@ -273,13 +278,42 @@ export function openDetail(id: string, leave: () => void): { close: () => void }
     try {
       toast('사진을 읽는 중', { stay: true });
       const l = await suggest(m);
-      suggestions = { id: m.id, labels: l.map((x) => x.label).filter((x) => !m.tags.includes(x)) };
+      suggestions = { id: m.id, labels: l.map((x) => x.label) };
       hideToast();
       if (!suggestions.labels.length) toast('자신 있게 제안할 만한 종류를 찾지 못했습니다.');
       if (!editing) draw();
     } catch (e) {
       toast(`사진을 읽지 못했습니다: ${explain(e)}`);
     }
+  }
+
+  // ---------- AI 가 만든 것 ----------
+  const STATE = { unverified: '확인하지 않음', confirmed: '확인함', edited: '직접 고침' };
+  const madeNote = (d: DerivedRecord | undefined) => (d ? h('small', { class: 'mute' }, `AI 결과, ${STATE[d.verificationStatus]}. ${d.modelId ? `모델 ${d.modelId.split('/').at(-1)}${d.modelVersion ? ` (${d.modelVersion.slice(0, 10)})` : ''}` : '모델은 기록되지 않음'}, ${fmtDate(d.updatedAt)}`) : null);
+  const wipe = async (title: string, text: string, job: () => Promise<void>) => {
+    if (!(await confirm(title, `${text} 원본 사진과 직접 쓴 이야기는 그대로 남습니다.`, '지우기'))) return;
+    await job();
+    toast('AI 결과를 지웠습니다. 원본은 그대로입니다.');
+  };
+  /** AI 가 읽거나 추정한 것. 저장된 사실과 섞이지 않게 따로 보인다 */
+  function analysis(m: MemoryRecord, a: MediaAsset): Node | null {
+    const l = derivedOf(a.id, 'labels');
+    const z = derivedOf(a.id, 'depth');
+    if (!l && !z) return null;
+    const looks = looksOf(m).filter((x) => x.p >= 0.1 && !m.rejectedTags?.includes(x.label));
+    return h('details', {}, h('summary', {}, 'AI 분석'), h('div', { class: 'made' },
+      l && h('div', {}, l.generationStatus === 'failed' ? h('p', { class: 'mute' }, `사진을 읽지 못했습니다. ${l.error ?? ''}`) : h('p', {}, looks.length ? `사진에서 읽은 것: ${looks.map((x) => `${x.label} ${Math.round(x.p * 100)}%`).join(', ')}` : '뚜렷하게 읽은 것이 없습니다.'), madeNote(l), button('읽은 결과 지우기', () => void wipe('읽은 결과 지우기', 'AI 가 사진에서 읽은 내용을 지웁니다.', () => deleteLabels(a.id)), 'link')),
+      z && h('div', {}, h('p', {}, '사진 한 장으로 추정한 깊이가 있습니다. 실제 거리가 아닙니다.'), madeNote(z), button('추정한 깊이 지우기', () => void wipe('추정한 깊이 지우기', '입체로 볼 때 쓰는 깊이를 지웁니다. 다시 만들 수 있습니다.', () => deleteWalk(m)), 'link'))));
+  }
+  /** AI 가 새로 그린 그림. 실제로 찍힌 것이 아니라고 언제나 밝힌다 */
+  function drawn(m: MemoryRecord, a: MediaAsset): Node | null {
+    const d = derivedOf(a.id, 'sphere');
+    const waiting = queue.state(m.id);
+    if (!d && !waiting) return null;
+    return h('section', {}, h('h2', {}, 'AI 가 그린 바깥 풍경'),
+      waiting ? h('p', { class: 'mute' }, waiting) : d!.generationStatus === 'failed' ? h('p', { class: 'warn' }, `그리지 못했습니다. ${d!.error ?? ''}`) : h('p', {}, '사진에 없는 옆, 뒤, 위아래를 AI 가 상상해 그렸습니다. 실제 모습과 다를 수 있습니다.'),
+      madeNote(d),
+      !waiting && h('div', { class: 'row' }, d!.generationStatus === 'done' && h('a', { class: 'btn quiet', href: `#/in/${m.id}` }, '들어가 보기'), d!.generationStatus === 'failed' && button('다시 그리기', () => void confirm('다시 그리기', '이 사진을 줄인 그림이 Cloudflare 로 보내집니다. 오늘의 무료 한도를 씁니다.', '보내고 그리기', false).then((ok) => ok && (drawNow(m.id), draw())), 'quiet'), button(d!.generationStatus === 'failed' ? '기록 지우기' : '그린 풍경 지우기', () => void wipe('그린 풍경 지우기', 'AI 가 그린 바깥 풍경만 지웁니다.', () => deleteSphere(a.id)), 'link')));
   }
 
   // ---------- 옆 글 ----------
@@ -299,6 +333,9 @@ export function openDetail(id: string, leave: () => void): { close: () => void }
     const chip = (text: string) => h('a', { class: 'chip', href: `#/search/${encodeURIComponent(text)}` }, text);
     const row = (k: string, ...v: (Node | string | false | '')[]) => (v.some(Boolean) ? [h('dt', {}, k), h('dd', {}, v.filter(Boolean) as Node[])] : []);
     const place = placeOf(m);
+    const near = showPlace() && !m.location && m.latitude !== undefined ? nearestPlace(m.latitude, m.longitude!) : null;
+    const packs = groupsOf(m.id);
+    const tagChip = (t: string) => (m.aiTags?.includes(t) ? h('span', { title: 'AI 가 제안하고 직접 확인한 태그' }, chip(t), h('small', { class: 'mute inline' }, 'AI 제안, 확인함 ')) : chip(t));
     const meta = Object.entries((all.find((a) => a.id === shown) ?? cover)?.metadata ?? {});
     const file = all.find((a) => a.id === shown) ?? cover;
     const s = suggestions?.id === m.id ? suggestions.labels : [];
@@ -313,12 +350,14 @@ export function openDetail(id: string, leave: () => void): { close: () => void }
       m.description ? h('p', { class: 'story' }, m.description) : h('p', { class: 'mute' }, '아직 적어 둔 이야기가 없습니다.'),
       m.aiSummary && h('p', { class: 'ai' }, h('small', {}, 'AI 가 쓴 요약'), m.aiSummary),
       h('dl', { class: 'facts' },
-        row('장소', place && chip(place), showPlace() && m.latitude !== undefined && h('small', { class: 'mute' }, `${m.latitude.toFixed(4)}, ${m.longitude!.toFixed(4)}`)),
-        row('사람', ...m.people.map(chip)), row('태그', ...m.tags.map(chip)), row('앨범', ...m.albums.map(chip)), row('종류', m.category && chip(m.category)), row('분위기', m.mood)),
-      s.length > 0 && h('div', { class: 'suggest' }, h('p', {}, 'AI 가 제안한 태그입니다. 맞는 것만 눌러 더하세요.'), h('div', { class: 'row' }, s.map((x) => button(`+ ${x}`, () => {
-        suggestions = { id: m.id, labels: s.filter((y) => y !== x) };
-        void save({ tags: [...m.tags, x] }, `태그 '${x}'를 더했습니다.`);
-      }, 'quiet')), button('모두 닫기', () => ((suggestions = null), draw()), 'link'))),
+        row('장소', place && h('a', { class: 'chip', href: `#/place/${encodeURIComponent(place)}` }, place), near !== null && h('span', {}, `${near} 근처로 추정 `, button('맞습니다', () => void save({ location: near, placeSource: 'gps' }, '장소로 저장했습니다.'), 'link')), showPlace() && m.latitude !== undefined && h('small', { class: 'mute' }, `사진의 위치 정보 ${m.latitude.toFixed(4)}, ${m.longitude!.toFixed(4)}`), place && m.placeSource === 'gps' && h('small', { class: 'mute' }, '위치 정보로 추정한 이름을 직접 확인했습니다'), place && m.latitude === undefined && h('small', { class: 'mute' }, '직접 적은 장소이며 사진에 위치 정보는 없습니다')),
+        row('사람', ...m.people.map(chip)), row('태그', ...m.tags.map(tagChip)), row('앨범', ...m.albums.map(chip)), row('묶음', ...packs.map((g) => h('a', { class: 'chip', href: `#/group/${g.id}` }, g.title))), row('종류', m.category && chip(m.category)), row('분위기', m.mood)),
+      s.length > 0 && h('div', { class: 'suggest' }, h('p', {}, 'AI 가 제안한 태그입니다. 맞는 것만 더하세요. 아니라고 한 것은 다시 제안하지 않습니다.'), ...s.map((x) => {
+        const rest = () => (suggestions = { id: m.id, labels: s.filter((y) => y !== x) });
+        return h('div', { class: 'row' }, h('span', { class: 'chip' }, x), button('맞아요', () => (rest(), void save({ tags: [...m.tags, x], aiTags: [...(m.aiTags ?? []), x] }, `태그 '${x}'${josa(x, '을', '를').slice(-1)} 더했습니다.`)), 'quiet'), button('아니에요', () => (rest(), void save({ rejectedTags: [...(m.rejectedTags ?? []), x] }, '다시 제안하지 않습니다.')), 'quiet'));
+      }), h('div', { class: 'row' }, button('나중에', () => ((suggestions = null), draw()), 'link'))),
+      cover?.type === 'image' && drawn(m, cover),
+      cover?.type === 'image' && analysis(m, cover),
       h('section', {}, h('h2', {}, '음성'), ...all.filter((a) => a.type !== 'image').map(sound), h('div', { class: 'row' }, 'MediaRecorder' in window && rec, h('label', { class: 'btn quiet', for: 'more' }, '사진·영상·음성 더하기'), more)),
       h('section', {}, h('div', { class: 'headrow' }, h('h2', {}, '이어진 기억'), button('직접 잇기', () => void link(m), 'link')),
         rel.length ? h('div', { class: 'links' }, rel.map((r) => h('div', {}, strip([r.memory], () => nameOf(r.memory)), h('small', { class: 'mute' }, showPlace() ? r.why : r.pinned ? r.why : '이어진 기억'), button('끊기', () => void unlink(m, r.memory.id), 'link', { 'aria-label': `${nameOf(r.memory)}와 끊기` })))) : h('p', { class: 'mute' }, '날짜, 장소, 사람, 태그가 겹치는 기억이 생기면 여기에 이어집니다.')),

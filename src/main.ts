@@ -4,15 +4,17 @@ import '@fontsource/ibm-plex-sans-kr/400.css';
 import '@fontsource/ibm-plex-sans-kr/500.css';
 import './ui/style.css';
 import { explain } from './data/db';
-import { load, purgeExpired } from './data/repo';
-import { applyTheme } from './data/settings';
+import { backfillDerived, load, purgeExpired } from './data/repo';
+import { applyTheme, home } from './data/settings';
 import { openAdd, resumeGoogle, watchDrops } from './ui/add';
 import { openDetail, setSequence, type Detail } from './ui/detail';
 import { button, h, icon, toast } from './ui/dom';
 import { start as drawWaiting } from './ui/drawing';
 import { runMigration } from './ui/migration';
+import { groupView, groupsView } from './ui/groups';
 import { insideView } from './ui/inside';
 import { libraryView } from './ui/library';
+import { placeView, placesView } from './ui/places';
 import { revisitView } from './ui/revisit';
 import { searchView } from './ui/search';
 import { galleryView, spacesView, splatView } from './ui/space';
@@ -47,6 +49,14 @@ function make(path: string[]): View {
       return spacesView();
     case 'timeline':
       return timeline();
+    case 'groups':
+      return groupsView();
+    case 'group':
+      return groupView(path[1] ?? '');
+    case 'place':
+      return placeView(decode(path.slice(1).join('/')));
+    case 'places':
+      return placesView();
     case 'search':
       return searchView(decode(path.slice(1).join('/')));
     case 'revisit':
@@ -58,7 +68,7 @@ function make(path: string[]): View {
     case 'walk':
       return walkView(path[1]);
     default:
-      return galleryView();
+      return home() === 'archive' ? timeline(true) : galleryView();
   }
 }
 
@@ -97,10 +107,13 @@ function show(hash: string, path: string[]) {
 document.addEventListener('click', (e) => {
   const t = (e.target as Element).closest?.<HTMLElement>('a.tile');
   if (!t || t.closest('dialog')) return;
-  const box = t.closest('.strip') ?? t.closest('.months, .hits') ?? t.parentElement!;
-  setSequence([...box.querySelectorAll<HTMLElement>(box.matches('.months') ? '.grid .tile' : '.tile')].map((x) => x.dataset.id!));
+  if (t.closest('.grid') && view?.order) return setSequence(view.order());
+  const box = t.closest('.strip') ?? t.closest('.hits') ?? t.parentElement!;
+  setSequence([...box.querySelectorAll<HTMLElement>('.tile')].map((x) => x.dataset.id!));
 }, { capture: true });
 addEventListener('hashchange', route);
+// 전시와 보관을 바꿔도 주소는 첫 화면 그대로다
+addEventListener('dm:home', () => show('#/', ['']));
 addEventListener('keydown', (e) => {
   if (document.querySelector('dialog[open]')) return;
   const typing = (e.target as Element).matches?.('input, textarea, select');
@@ -123,6 +136,7 @@ async function start() {
   }
   // 이전 버전의 기억을 먼저 옮겨야 첫 화면이 비어 보이지 않는다
   await runMigration();
+  await backfillDerived().catch((e) => console.warn('[digital-memory] AI 결과의 출처를 적지 못함', e));
   if (import.meta.env.DEV) Object.assign(window, { __dm: { openAdd, repo: await import('./data/repo') } });
   // 암호 화면의 문을 지나 들어왔으면 그 빛에서 이어지듯 밝아진다(door.html)
   if (sessionStorage.getItem('dm.enter')) {

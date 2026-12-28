@@ -152,7 +152,7 @@ describe('백업과 복원', () => {
     const p = await inspect(blob);
     expect(p).toMatchObject({ years: [2023, 2024] });
     expect(p.fresh).toHaveLength(2);
-    await restore(p, false);
+    await restore(p, 'merge');
     expect(repo.memories.get('a')).toMatchObject({ title: '제주', albums: ['여행'] });
     expect(await (await repo.getFile('pa', 'original'))!.text()).toBe('AAA');
     expect(await (await repo.getFile('pa', 'sphere'))!.text()).toBe('360');
@@ -173,10 +173,12 @@ describe('백업과 복원', () => {
     const p = await inspect(blob);
     expect(p.fresh).toHaveLength(0);
     expect(p.newer.map((m) => m.id)).toEqual(['a']);
-    await restore(p, false);
+    await restore(p, 'merge');
     expect(repo.memories.get('a')!.title).toBe('지금 제목');
-    await restore(p, true);
+    await restore(p, 'update');
     expect(repo.memories.get('a')!.title).toBe('백업한 제목');
+    // 바뀌기 전 글은 이력에서 되돌릴 수 있다
+    expect(repo.memories.get('a')!.history.at(-1)!.before).toEqual({ title: '지금 제목' });
     expect(repo.memories.size).toBe(2);
   });
   it('사진 바이트가 한 글자라도 바뀌면 거절하고 아무것도 넣지 않는다', async () => {

@@ -1,10 +1,10 @@
 // 뜻으로 찾기 위한 색인. 글이 바뀐 기억만 다시 계산한다.
-import { allVectors, bestFile, coverOf, mediaOf, putVectors } from '../data/repo';
-import { cosine, textOf } from '../data/search';
+import { allVectors, bestFile, coverOf, derivedOf, mediaOf, provenance, putDerived, putVectors } from '../data/repo';
+import { cosine, textOf, type Look } from '../data/search';
 import { signatureDistance } from '../data/process';
 import type { AIIndexRecord, MemoryRecord } from '../data/types';
-import { embed, readImage, type ImageResult, type Say } from './brain';
-import { allowed, model } from './models';
+import { embed, readImage, type Say } from './brain';
+import { allowed, madeBy, model } from './models';
 
 const vectors = new Map<string, AIIndexRecord>();
 let ready: Promise<void> | null = null;
@@ -68,15 +68,58 @@ export function similarity(a: string, b: string): number | undefined {
   return x && y ? cosine(x.embedding, y.embedding) : undefined;
 }
 
-/** 사진을 읽어 종류를 제안한다. 결과는 사용자가 받아들일 때만 저장된다 */
-export async function suggest(m: MemoryRecord, say?: Say): Promise<ImageResult['labels']> {
+/** 전에 사진을 읽은 결과. 사실이 아니라 짐작이다 */
+export const looksOf = (m: MemoryRecord): Look[] => {
+  const c = coverOf(m);
+  return (c && derivedOf(c.id, 'labels')?.labels) || [];
+};
+/** 아직 읽지 않았거나 지난번에 실패한 사진 */
+export function unread(list: MemoryRecord[]): { fresh: MemoryRecord[]; failed: MemoryRecord[] } {
+  const out = { fresh: [] as MemoryRecord[], failed: [] as MemoryRecord[] };
+  for (const m of list) {
+    const c = coverOf(m);
+    if (c?.type !== 'image') continue;
+    const d = derivedOf(c.id, 'labels');
+    if (!d) out.fresh.push(m);
+    else if (d.generationStatus === 'failed') out.failed.push(m);
+  }
+  return out;
+}
+/** 여러 장을 이어서 읽는다. 한 장마다 저장하므로 멈췄다가 다시 해도 남은 것만 읽는다 */
+export async function readPhotos(list: MemoryRecord[], o: Say & { step: (done: number, total: number) => void; stopped: () => boolean }): Promise<{ done: number; failed: number }> {
+  const r = { done: 0, failed: 0 };
+  let row = 0;
+  for (const m of list) {
+    if (o.stopped()) break;
+    try {
+      await readPhoto(m, o);
+      r.done++;
+      row = 0;
+    } catch (e) {
+      if (o.stopped()) break;
+      // 모델을 받지 못하는 등 연달아 실패하면 사진 탓이 아니므로 멈춘다
+      if (++row >= 3) throw e;
+      r.failed++;
+      await putDerived([provenance('labels', coverOf(m)!, madeBy('image'), { generationStatus: 'failed', error: (e as Error).message })]);
+    }
+    o.step(r.done + r.failed, list.length);
+  }
+  return r;
+}
+
+async function readPhoto(m: MemoryRecord, say?: Say): Promise<Look[]> {
   await loadVectors();
   const c = coverOf(m);
   if (!c) return [];
   const r = await readImage(await bestFile(c, 'thumb'), say);
   await save('image', [{ memoryId: m.id, embedding: r.embedding, version: versionOf(model('image').rev, c.checksum) }]);
-  // 확실하지 않은 것은 제안하지 않는다
-  return r.labels.filter((l, i) => l.p >= (i ? 0.2 : 0.4)).slice(0, 3);
+  const labels = r.labels.filter((l) => l.p >= 0.05).slice(0, 6);
+  await putDerived([provenance('labels', c, madeBy('image'), { labels })]);
+  return labels;
+}
+/** 사진을 읽어 태그를 제안한다. 확실하지 않은 것과 전에 거부한 것은 빼고, 사용자가 받아들일 때만 태그가 된다 */
+export async function suggest(m: MemoryRecord, say?: Say): Promise<Look[]> {
+  return (await readPhoto(m, say)).filter((l, i) => l.p >= (i ? 0.2 : 0.4) && !m.tags.includes(l.label) && !m.rejectedTags?.includes(l.label)).slice(0, 3);
 }
 
 /** 분위기가 비슷한 사진. 사진 모델 색인이 있으면 함께 쓰고, 없으면 색과 밝기로만 견준다 */

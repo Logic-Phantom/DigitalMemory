@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { ground, sourceLines } from '../src/ai/summary';
 import { nearestPlace } from '../src/data/places';
 import { mp4Date, signatureDistance, signatureOf } from '../src/data/process';
-import { josa, parseQuery } from '../src/data/query';
+import { josa, parseQuery, without } from '../src/data/query';
 import { blank } from '../src/data/repo';
-import { countPlaces, digest, related, revisit, search } from '../src/data/search';
-import type { MemoryRecord } from '../src/data/types';
+import { countPlaces, digest, related, revisit, search, tally } from '../src/data/search';
+import type { MediaAsset, MemoryRecord } from '../src/data/types';
 
 const NOW = new Date(2026, 11, 23, 12);
 const q = (s: string) => parseQuery(s, NOW);
@@ -139,5 +139,77 @@ describe('AI 글', () => {
   });
   it('받침에 맞는 조사를 붙인다', () => {
     expect([josa('바다', '이', '가'), josa('민준', '과', '와')]).toEqual(['바다가', '민준과']);
+  });
+});
+
+describe('근거와 통계', () => {
+  const photo = (id: string, n = 1, type: 'image' | 'video' = 'image') => Array.from({ length: n }, (_, i) => ({ id: `${id}${i}`, type }) as MediaAsset);
+  it('저장된 값과 AI 의 짐작을 구분한다', () => {
+    const sure = run('바다').hits[0]!;
+    expect(sure).toMatchObject({ memory: { id: 'sea' }, evidence: [{ text: "제목에 '바다'", sure: true }] });
+    expect(run('해변', new Map([['sea', 0.3]])).hits[0]!.evidence).toEqual([{ text: '글의 뜻이 가까움 (유사도 0.30)', sure: false }]);
+    const heard = search(q('안녕'), [LIST[0]!], () => [{ type: 'audio', transcript: '안녕', fileName: 'a' } as MediaAsset]);
+    expect(heard.hits[0]!.evidence).toEqual([{ text: "받아 적은 글에 '안녕'", sure: false }]);
+  });
+  it('사진을 읽은 결과로 찾되, 거부한 것과 확률이 낮은 것은 쓰지 않는다', () => {
+    const l = [mem('p', {}), mem('no', { rejectedTags: ['바다'] }), mem('low', {})];
+    const looks = (m: MemoryRecord) => [{ label: '바다', p: m.id === 'low' ? 0.2 : 0.8 }];
+    const r = search(q('해변 사진'), l, () => [], undefined, { looks });
+    expect(r.hits.map((h) => [h.memory.id, h.why, h.evidence[0]!.sure])).toEqual([['p', 'look', false]]);
+  });
+  it('여러 갈래로 나뉜 확률은 합쳐 보고, 절반이 안 되는 짐작은 쓰지 않는다', () => {
+    // 실제 사진 세 장(붉은 계단, 언덕 마을, 붉은 다리)을 읽은 값
+    const read: Record<string, [string, number][]> = {
+      stairs: [['전시', 0.37], ['실내', 0.21], ['건축물', 0.16], ['공연', 0.15]],
+      village: [['도시', 0.53], ['건축물', 0.33], ['전시', 0.06]],
+      bridge: [['전시', 0.28], ['공연', 0.2], ['탈것', 0.14], ['실내', 0.12], ['건축물', 0.08]],
+    };
+    const l = Object.keys(read).map((id) => mem(id, {}));
+    const find = (s: string) => search(q(s), l, () => [], undefined, { looks: (m) => read[m.id]!.map(([label, p]) => ({ label, p })) }).hits;
+    for (const s of ['건물 사진', '마을 사진']) expect(find(s).map((h) => h.memory.id)).toEqual(['village']);
+    expect(find('건물 사진')[0]!.evidence).toEqual([{ text: "AI 가 사진에서 읽음 '도시' 53%, '건축물' 33%", sure: false }]);
+    expect(find('도시 풍경').map((h) => h.memory.id)).toEqual(['village']);
+    expect(find('전시 사진')).toEqual([]);
+    expect(find('실내 사진')).toEqual([]);
+  });
+  it('관련 없음은 빼고 맞아요는 앞에 둔다', () => {
+    const r = search(q('제주'), LIST, () => [], undefined, { bad: ['jeju'], good: ['jeju2'] });
+    expect(r.hits.map((h) => h.memory.id)).toEqual(['jeju2']);
+    expect(search(q('여행'), LIST, () => [], undefined, { good: ['cake'] }).hits.map((h) => h.memory.id)).toEqual(['cake', 'jeju']);
+  });
+  it('사진을 물으면 영상뿐인 기억을 뺀다', () => {
+    const l = [mem('v', { title: '바다' }), mem('i', { title: '바다' })];
+    const of = (m: MemoryRecord) => photo(m.id, 1, m.id === 'v' ? 'video' : 'image');
+    expect(search(q('바다 사진'), l, of).hits.map((h) => h.memory.id)).toEqual(['i']);
+    expect(search(q('바다 사진과 영상'), l, of).hits).toHaveLength(2);
+  });
+  it('세는 질문을 알아듣는다', () => {
+    expect(q('사진을 가장 많이 찍은 연도는?')).toMatchObject({ intent: 'stats', stat: 'year', terms: [] });
+    expect(q('작년 월별 사진 수')).toMatchObject({ intent: 'stats', stat: 'month', terms: [], from: new Date(2025, 0).getTime() });
+    expect(q('사진이 가장 많은 앨범')).toMatchObject({ stat: 'album', terms: [] });
+    expect(q('누구랑 가장 많이 찍었어?')).toMatchObject({ stat: 'person' });
+    expect(q('2024년에 찍은 사진은 몇 장이야?')).toMatchObject({ stat: 'count', terms: [] });
+    expect(q('아내와 찍은 사진 몇 장')).toMatchObject({ stat: 'count' });
+    expect(has(q('아내와 찍은 사진 몇 장').terms, '아내')).toBe(true);
+    expect(q('가장 많이 간 곳은 어디야?').intent).toBe('places');
+    expect(q('해변에서 찍은 사진').intent).toBe('find');
+  });
+  it('지난 여름과 올 여름', () => {
+    expect(q('지난 여름')).toMatchObject({ from: new Date(2026, 5).getTime(), to: new Date(2026, 8).getTime(), terms: [] });
+    expect(q('지난 겨울')).toMatchObject({ from: new Date(2025, 11).getTime(), to: new Date(2026, 2).getTime() });
+    expect(q('올 여름')).toMatchObject({ from: new Date(2026, 0).getTime(), months: [6, 7, 8], terms: [] });
+  });
+  it('사진 수와 기억 수, 방문한 날을 따로 센다', () => {
+    const l = [mem('a', { location: '강릉', capturedAt: at(2025, 7, 1), latitude: 37.7, longitude: 128.9, albums: ['바다'] }), mem('b', { location: '강릉', capturedAt: at(2025, 7, 2) }), mem('c', { capturedAt: at(2024, 1, 1) })];
+    const of = (m: MemoryRecord) => photo(m.id, m.id === 'c' ? 5 : 1);
+    expect(countPlaces(l)[0]).toMatchObject({ place: '강릉', days: 2, visits: 1 });
+    expect(tally('year', l, of).rows.map((r) => [r.label, r.memories.length, r.photos])).toEqual([['2024년', 1, 5], ['2025년', 2, 2]]);
+    expect(tally('album', l, of)).toMatchObject({ rows: [{ label: '바다', photos: 1 }], blank: 2 });
+  });
+  it('조건을 하나씩 뺄 수 있다', () => {
+    const a = q('작년 여름 바다 사진');
+    expect([without(a, '여름').months, without(a, '여름').from]).toEqual([undefined, a.from]);
+    expect([without(a, '2025년').from, without(a, '2025년').to, without(a, '2025년').months]).toEqual([undefined, undefined, [6, 7, 8]]);
+    expect(without(a, '바다').terms).toEqual([]);
   });
 });

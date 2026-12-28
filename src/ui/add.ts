@@ -6,7 +6,7 @@ import { googleIds, memories } from '../data/repo';
 import { askPersist, size, usage } from '../data/storage';
 import type { MemoryRecord } from '../data/types';
 import { Expired, createSession, googleLogin, googleLogout, googleStatus, importPicked, waitForPick } from '../google/photos';
-import { autoDraw } from '../data/settings';
+import { autoDraw, setAutoDraw } from '../data/settings';
 import { drawNew } from './drawing';
 import { awake, button, dialog, fmtDate, h, icon, splitList, toast, toLocal } from './dom';
 
@@ -189,7 +189,7 @@ export function openAdd(files: File[] = []) {
   open = { add };
   void dialog('사진 담기', (c) => {
     close = () => c();
-    return [h('div', { class: 'scroll' }, drop, autoDraw() && h('p', { class: 'mute' }, '담은 사진은 줄인 그림을 Cloudflare 로 보내 AI 가 주변까지 그립니다. 하루 무료 한도를 넘으면 다음 날 이어서 그립니다. 보관함에서 끌 수 있습니다.'), google, shared, list), foot];
+    return [h('div', { class: 'scroll' }, drop, h('label', { class: 'check wide' }, h('input', { type: 'checkbox', checked: autoDraw(), onchange: (e: Event) => setAutoDraw((e.target as HTMLInputElement).checked) }), h('span', {}, '담은 뒤 AI 로 사진 바깥 풍경도 그리기', h('small', { class: 'mute' }, '켜면 사진을 줄인 그림이 Cloudflare 로 보내집니다. 끄면 사진은 이 기기를 떠나지 않습니다. 하루 무료 한도 안에서만 그립니다.'))), google, shared, list), foot];
   }, 'add hold').then(() => {
     rows.forEach((r) => URL.revokeObjectURL(r.url));
     open = null;
