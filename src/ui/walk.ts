@@ -1,6 +1,6 @@
 // 입체로 걷기: 1.x 의 숲길. 첫 화면에서 물러나 원할 때만 여는 보기 방식이 됐다.
 import { analyzePhoto } from '../ai/client';
-import { unavailable, bytesOf } from '../ai/models';
+import { bytesOf, madeBy, unavailable } from '../ai/models';
 import { dayNumber, pickDaily } from '../data/daily';
 import { legacyGet } from '../data/legacy';
 import { packMaps, type Maps } from '../data/maps';
@@ -122,7 +122,7 @@ export function walkView(id?: string): View {
 
   async function analyze(m: MemoryRecord, say: (s: string) => void): Promise<Scene3D> {
     const s = await awake(analyzePhoto(await bestFile(coverOf(m)!, 'view'), m.capturedAt, say));
-    await putWalk(m.id, s);
+    await putWalk(m.id, s, s.quality === 'ai' ? madeBy('depth') : undefined);
     return s;
   }
 

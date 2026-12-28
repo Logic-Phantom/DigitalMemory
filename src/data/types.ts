@@ -73,6 +73,12 @@ export interface MemoryRecord {
   relatedMemoryIds: string[];
   /** 자동으로 이어졌지만 사용자가 끊은 기억 */
   hiddenRelatedIds: string[];
+  /** tags 가운데 AI 가 제안하고 사용자가 확인한 것 */
+  aiTags?: string[];
+  /** 사용자가 아니라고 한 제안. 다시 묻지 않고 검색에서도 쓰지 않는다 */
+  rejectedTags?: string[];
+  /** 장소 이름을 어떻게 알았는지. gps = 좌표 근처의 지명을 사용자가 확인함. 없으면 직접 적은 것 */
+  placeSource?: 'user' | 'gps';
   /** 사용자가 받아들인 AI 요약 */
   aiSummary: string;
   isFavorite: boolean;
@@ -110,6 +116,46 @@ export interface MediaAsset {
 
 /** files 저장소의 종류. original 은 절대 덮어쓰지 않는다. sphere 는 AI 가 사진 바깥을 그려 넣은 360도 그림 */
 export type FileKind = 'original' | 'thumb' | 'view' | 'sphere';
+
+/** AI 결과의 갈래. analysis = 원본을 읽고 추정한 것, generated = 원본에 없던 것을 만든 것 */
+export type Provenance = 'analysis' | 'generated';
+export type DerivedKind = 'sphere' | 'depth' | 'transcript' | 'labels';
+/**
+ * AI 가 만든 것의 출처. 결과물은 files·walks·media 에 있고 여기에는 무엇으로 언제 만들었는지와 확인 여부만 둔다.
+ * 원본, 직접 적은 글과 저장소가 달라 이 기록이나 결과물을 지워도 원본은 그대로다.
+ */
+export interface DerivedRecord {
+  /** `${kind}:${sourceAssetId}` */
+  id: string;
+  kind: DerivedKind;
+  provenanceType: Provenance;
+  memoryId: string;
+  sourceAssetId: string;
+  createdAt: number;
+  updatedAt: number;
+  /** 빈 글자 = 이 기록을 두기 전에 만들어져 알 수 없음 */
+  modelId: string;
+  modelVersion: string;
+  generationStatus: 'done' | 'failed';
+  /** unverified = 추정, confirmed = 사용자가 맞다고 함, edited = 사용자가 고침 */
+  verificationStatus: 'unverified' | 'confirmed' | 'edited';
+  /** kind 가 labels 일 때 사진에 보이는 것의 추정과 확률 */
+  labels?: { label: string; p: number }[];
+  /** 실패한 까닭 */
+  error?: string;
+}
+
+/** 여러 기억을 하나로 묶은 것. 기억은 그대로 있고 id 만 모아 둔다 */
+export interface MemoryGroup {
+  id: string;
+  title: string;
+  description: string;
+  memoryIds: string[];
+  createdAt: number;
+  updatedAt: number;
+  /** suggested = 자동 제안을 사용자가 받아들임 */
+  source: 'user' | 'suggested';
+}
 
 export interface AIIndexRecord {
   /** `${종류}:${기억 id}` */

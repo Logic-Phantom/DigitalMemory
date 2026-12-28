@@ -1,7 +1,8 @@
 // 2.0 저장소. 모든 데이터는 이 브라우저의 IndexedDB 에만 있고 서버로 보내지 않는다.
 // 1.x 의 DB(`digital-memory`)와 이름을 달리해 옛 기록을 건드리지 않는다. 옮기는 일은 migrate.ts 가 한다.
 export const DB_NAME = 'digital-memory-archive';
-export const DB_VERSION = 1;
+/** 2: derived(AI 결과의 출처), groups(기억 묶음)를 더했다. 있던 저장소는 바꾸지 않는다 */
+export const DB_VERSION = 2;
 const STORES = {
   memories: { keyPath: 'id' },
   media: { keyPath: 'id' },
@@ -11,6 +12,8 @@ const STORES = {
   spaces: { keyPath: 'id' },
   /** 입체로 걷기 분석 결과. 키는 기억 id */
   walks: undefined,
+  derived: { keyPath: 'id' },
+  groups: { keyPath: 'id' },
   meta: undefined,
 } as const;
 export type StoreName = keyof typeof STORES;
@@ -84,6 +87,7 @@ export const setMeta = (key: string, v: unknown) => tx('meta', 'readwrite', (s) 
 export function explain(e: unknown): string {
   const x = e as { name?: string; message?: string };
   if (x?.name === 'QuotaExceededError' || /quota/i.test(x?.message ?? '')) return '브라우저 저장 공간이 모자랍니다. 백업한 뒤 큰 영상이나 휴지통을 비워 주세요.';
+  if (x?.name === 'VersionError') return '이 브라우저의 기억이 더 새로운 버전의 앱으로 저장돼 있습니다. 새로고침해 최신 앱으로 열어 주세요. 기억은 그대로 있습니다.';
   if (x?.name === 'InvalidStateError' || x?.name === 'UnknownError') return '브라우저 저장소를 열 수 없습니다. 비공개 창이라면 일반 창에서 열어 주세요.';
   return x?.message || '알 수 없는 오류';
 }

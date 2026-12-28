@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { smoothDepth, unpackMaps, type Maps } from '../data/maps';
 import type { Memory } from '../data/types';
 import { FAR, FRAME_DIST, NEAR, depthToDist } from './layout';
+import { kindOf, type Kind } from './preset';
 import { clamp, rng } from './spring';
 
 const FRAME_H = 1.75;
@@ -15,12 +16,14 @@ float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
 `;
 
 const VERT = /* glsl */ `
-uniform sampler2D tDepth; uniform int uLayer; uniform float uOpen, uTan, uAspect, uBack;
+uniform sampler2D tDepth; uniform int uLayer; uniform float uOpen, uTan, uAspect, uBack, uRelief;
 varying vec2 vUv; varying float vDist;
 void main(){
   vUv = vec2(uv.x, 1. - uv.y);
   vec3 dd = texture2D(tDepth, vUv).rgb;
   float disp = uLayer == 0 ? dd.r : uLayer == 1 ? dd.g : dd.b;
+  // 보는 자리의 광선을 따라 밀기 때문에 깊이를 줄여도 정면 모습은 그대로고 어긋남만 줄어든다
+  disp = mix(.4, disp, uRelief);
   float d = ${FAR.toFixed(1)} * pow(${(NEAR / FAR).toFixed(5)}, disp);
   vec2 c = (uv - .5) * 2.;
   // 액자 자체는 작은 크기에서 시야를 채우는 크기로 커진다
@@ -181,7 +184,7 @@ export class Photo {
         depthWrite: false,
         uniforms: {
           tColor: { value: tColor }, tDepth: { value: tDepth }, tAlpha: { value: tAlpha }, tMask: { value: tMask },
-          uLayer: { value: i }, uOpen: { value: 0 }, uBack: { value: 0 }, uFade: { value: 1 }, uTan: { value: this.tan }, uAspect: { value: this.aspect },
+          uLayer: { value: i }, uOpen: { value: 0 }, uBack: { value: 0 }, uRelief: { value: 1 }, uFade: { value: 1 }, uTan: { value: this.tan }, uAspect: { value: this.aspect },
           uTime: { value: 0 }, uMotion: { value: 1 }, uSeed: { value: seed },
         },
       });
@@ -280,6 +283,11 @@ export class Photo {
     this.tan = Math.sqrt(Math.min(v, other) * Math.max(v, other)) * 1.04;
   }
 
+  /** 사진의 종류를 짐작한다 */
+  kind(labels?: { label: string; p: number }[]): Kind {
+    return kindOf(this.maps, this.memory.scene.dw, this.memory.scene.dh, labels);
+  }
+
   /** 사진이 차지하는 세로 시야를 직접 정한다(tan) */
   spread(tan: number) {
     this.tan = tan;
@@ -303,7 +311,7 @@ export class Photo {
     return out.set((p.u - 0.5) * 2 * this.tan * this.aspect, (0.5 - p.v) * 2 * this.tan, -1).multiplyScalar(d);
   }
 
-  update(o: { open: number; back: number; fade: number; time: number; motion: number; camera: THREE.PerspectiveCamera; px: number }) {
+  update(o: { open: number; back: number; fade: number; time: number; motion: number; camera: THREE.PerspectiveCamera; px: number; relief?: number }) {
     this.open = o.open;
     this.fade = o.fade;
     this.group.visible = o.fade > 0.003;
@@ -311,6 +319,7 @@ export class Photo {
       const u = l.material.uniforms;
       u.uOpen!.value = o.open;
       u.uBack!.value = o.back;
+      u.uRelief!.value = o.relief ?? 1;
       u.uFade!.value = o.fade;
       u.uTime!.value = o.time;
       u.uMotion!.value = o.motion;

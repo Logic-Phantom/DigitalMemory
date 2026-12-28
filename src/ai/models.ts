@@ -17,6 +17,8 @@ export interface ModelInfo {
 }
 export const MODELS = LIST as unknown as ModelInfo[];
 export const model = (k: ModelKey) => MODELS.find((m) => m.key === k)!;
+/** AI 결과의 출처에 적을 모델 이름과 버전 */
+export const madeBy = (k: ModelKey) => ({ modelId: model(k).id, modelVersion: model(k).rev ?? '' });
 /** 내려받는 크기. 깊이 모델은 두 형식 중 하나만 받는다 */
 export const bytesOf = (k: ModelKey) => Object.entries(model(k).files).reduce((n, [f, s]) => n + (f.includes('model_fp16') ? 0 : s), 0);
 

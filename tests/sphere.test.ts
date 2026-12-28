@@ -1,8 +1,10 @@
 // 사진 바깥 그리기: 무료 한도를 절대 넘지 않는가
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { plan } from '../src/ai/surround';
-import { Budget, CAP, FREE, cost } from '../worker/budget';
+import { PAINTER, plan } from '../src/ai/surround';
+import { Budget, CAP, FREE, MODEL, cost } from '../worker/budget';
 import { ORDER, PHOTO_COST, jobCost, sphere, type SphereEnv } from '../worker/sphere';
+
+it('출처에 적는 모델이 실제로 부르는 모델과 같다', () => expect(PAINTER.modelId).toBe(MODEL));
 
 const DRAW_COST = jobCost('side');
 const CODE = 'a'.repeat(24);
@@ -61,6 +63,11 @@ describe('무료 한도', () => {
     expect(kv.get('ledger')).toMatchObject({ used: DRAW_COST });
     run.mockRejectedValueOnce(new Error('4006: you have used up your daily free allocation of 10,000 neurons'));
     expect((await sphere(draw(), env)).status).toBe(429);
+    // 안전 검사에 걸린 것은 잠시 뒤 다시 해도 되는 실패와 구분한다
+    run.mockRejectedValueOnce(new Error('3030: Your output has been flagged. Please choose another prompt / input image combination'));
+    const r = await sphere(draw(), env);
+    expect([r.status, await r.json()]).toEqual([422, { error: 'flagged' }]);
+    expect(run).toHaveBeenCalledTimes(3);
   });
   it('장부를 읽지 못하면 AI 를 부르지 않는다', async () => {
     const bad = { idFromName: () => 0, get: () => ({ fetch: async () => { throw new Error('down'); } }) };

@@ -96,7 +96,9 @@ export async function sphere(req: Request, env: SphereEnv): Promise<Response> {
       console.warn('주변 그리기 실패', text.slice(0, 200));
       // 계정 전체의 무료 양이 먼저 떨어진 경우
       const spent = /4006|neurons|allocation/i.test(text);
-      return json({ error: spent ? 'daily_limit' : 'draw_failed' }, spent ? 429 : 502);
+      if (spent) return json({ error: 'daily_limit' }, 429);
+      // 모델의 안전 검사에 걸린 경우. 문제없는 그림(분홍빛 벽)도 걸린 적이 있다. 피해 가려 하지 않고 그대로 알린다
+      return /3030|flagged/i.test(text) ? json({ error: 'flagged' }, 422) : json({ error: 'draw_failed' }, 502);
     }
   }
   return json({ error: 'not_found' }, 404);

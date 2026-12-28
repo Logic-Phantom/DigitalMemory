@@ -1,11 +1,13 @@
 // 기억 타임라인
 import { active, memories, onChange, putMemories, withChange } from '../data/repo';
 import { showPlace } from '../data/settings';
+import { homeSwitch } from './mode';
 import { countPlaces } from '../data/search';
 import { group } from '../data/group';
 import type { MemoryRecord } from '../data/types';
 import { button, dialog, h, reduced, splitList, toast } from './dom';
 import { openAdd } from './add';
+import { addToGroup } from './groups';
 import { justify, ratioOf, release, strip, tile } from './photo';
 import { onThisDayBanner } from './revisit';
 import type { View } from './view';
@@ -18,14 +20,18 @@ interface Filter {
   album: string;
   category: string;
   fav: boolean;
+  /** 보관 모드에서만 고른다 */
+  year: string;
+  month: string;
+  lack: '' | 'place' | 'story' | 'title';
 }
-const EMPTY: Filter = { person: '', place: '', tag: '', album: '', category: '', fav: false };
+const EMPTY: Filter = { person: '', place: '', tag: '', album: '', category: '', fav: false, year: '', month: '', lack: '' };
 let filter: Filter = { ...EMPTY };
-/** 다른 화면에서 조건을 걸어 타임라인을 연다 */
-export const presetFilter = (f: Partial<Filter>) => (filter = { ...EMPTY, ...f });
 
 const matches = (m: MemoryRecord, f: Filter) =>
-  (!f.person || m.people.includes(f.person)) && (!f.place || m.location === f.place) && (!f.tag || m.tags.includes(f.tag)) && (!f.album || m.albums.includes(f.album)) && (!f.category || m.category === f.category) && (!f.fav || m.isFavorite);
+  (!f.person || m.people.includes(f.person)) && (!f.place || m.location === f.place) && (!f.tag || m.tags.includes(f.tag)) && (!f.album || m.albums.includes(f.album)) && (!f.category || m.category === f.category) && (!f.fav || m.isFavorite) &&
+  (!f.year || new Date(m.capturedAt).getFullYear() === Number(f.year)) && (!f.month || new Date(m.capturedAt).getMonth() + 1 === Number(f.month)) &&
+  (!f.lack || (f.lack === 'place' ? !m.location && m.latitude === undefined : f.lack === 'story' ? !m.description : !m.title));
 
 const count = (xs: string[]) => [...group(xs.filter(Boolean), (x) => x)].map(([k, v]) => [k, v.length] as const).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ko'));
 
@@ -35,36 +41,77 @@ export function yearSummary(list: MemoryRecord[]): string {
   return [`기억 ${list.length}개`, places.join(', '), people.join(', ')].filter(Boolean).join(' · ');
 }
 
-export function timeline(): View {
-  const root = h('main', { class: 'timeline', tabIndex: -1 });
+/** @param dense 보관 모드. 사진을 작고 촘촘하게 놓고 정리용 조건을 더한다 */
+export function timeline(dense = false): View {
+  // 보관 모드에서만 고를 수 있는 조건이 보통 타임라인에 몰래 남지 않게 한다
+  if (!dense) filter = { ...filter, year: '', month: '', lack: '' };
+  const root = h('main', { class: dense ? 'timeline dense' : 'timeline', tabIndex: -1 });
   const ruler = h('nav', { class: 'ruler', 'aria-label': '연도와 달' });
   const tools = h('div', { class: 'tools' });
   const body = h('div', { class: 'months' });
   let sort = (localStorage.getItem('dm.sort') as Sort | null) ?? 'new';
   let picked: Set<string> | null = null;
   let width = 0;
-  let sections: { el: HTMLElement; list: MemoryRecord[]; grid: HTMLElement }[] = [];
+  interface Part {
+    el: HTMLElement;
+    list: MemoryRecord[];
+    grid: HTMLElement;
+    boxes: { w: number; h: number }[];
+    near: boolean;
+  }
+  let sections: Part[] = [];
+  let order: string[] = [];
+  const parts = new WeakMap<Element, Part>();
+  /** 화면 근처의 달만 사진을 만들어, 만 장이 있어도 화면 요소는 몇백 개로 유지한다 */
+  const near = new IntersectionObserver((es) => {
+    for (const e of es) {
+      const s = parts.get(e.target);
+      if (!s || s.near === e.isIntersecting) continue;
+      // 키보드로 짚고 있는 사진은 치우지 않는다
+      if (!e.isIntersecting && s.grid.contains(document.activeElement)) continue;
+      s.near = e.isIntersecting;
+      if (s.near) fill(s);
+      else {
+        release(s.grid);
+        s.grid.replaceChildren();
+      }
+    }
+  }, { rootMargin: '1400px 0px' });
+  function fill(s: Part) {
+    if (!s.grid.childElementCount) s.grid.replaceChildren(...s.list.map(cell));
+    s.boxes.forEach((b, i) => {
+      const e = s.grid.children[i] as HTMLElement;
+      e.style.width = `${Math.floor(b.w * 100) / 100}px`;
+      e.style.height = `${Math.round(b.h)}px`;
+    });
+  }
 
-  function select(label: string, key: 'person' | 'place' | 'tag' | 'album' | 'category', xs: readonly (readonly [string, number])[]) {
+  function select(label: string, key: 'person' | 'place' | 'tag' | 'album' | 'category' | 'year' | 'month', xs: readonly (readonly [string, number])[], unit = '') {
     if (!xs.length) return null;
-    return h('select', { 'aria-label': label, class: filter[key] ? 'on' : '', onchange: (e: Event) => ((filter[key] = (e.target as HTMLSelectElement).value), draw()) }, h('option', { value: '' }, label), xs.map(([x, n]) => h('option', { value: x, selected: filter[key] === x }, `${x} (${n})`)));
+    return h('select', { 'aria-label': label, class: filter[key] ? 'on' : '', onchange: (e: Event) => ((filter[key] = (e.target as HTMLSelectElement).value), draw()) }, h('option', { value: '' }, label), xs.map(([x, n]) => h('option', { value: x, selected: filter[key] === x }, `${x}${unit} (${n})`)));
   }
 
   function drawTools(all: MemoryRecord[], shown: number) {
     const on = Object.values(filter).some(Boolean);
     tools.replaceChildren(
       ...([
+        dense && homeSwitch(),
+        dense && select('연도', 'year', count(all.map((m) => String(new Date(m.capturedAt).getFullYear()))).sort((a, b) => Number(b[0]) - Number(a[0])), '년'),
+        dense && select('달', 'month', count(all.map((m) => String(new Date(m.capturedAt).getMonth() + 1))).sort((a, b) => Number(a[0]) - Number(b[0])), '월'),
         select('사람', 'person', count(all.flatMap((m) => m.people))),
         showPlace() && select('장소', 'place', count(all.map((m) => m.location))),
         select('태그', 'tag', count(all.flatMap((m) => m.tags))),
         select('앨범', 'album', count(all.flatMap((m) => m.albums))),
         select('종류', 'category', count(all.map((m) => m.category))),
         all.some((m) => m.isFavorite) && button('즐겨찾기', () => ((filter.fav = !filter.fav), draw()), `quiet ${filter.fav ? 'on' : ''}`, { 'aria-pressed': String(filter.fav) }),
+        dense && h('select', { 'aria-label': '빠진 정보', class: filter.lack ? 'on' : '', onchange: (e: Event) => ((filter.lack = (e.target as HTMLSelectElement).value as Filter['lack']), draw()) }, ([['', '빠진 정보'], ['place', '위치 없음'], ['story', '이야기 없음'], ['title', '제목 없음']] as const).map(([v, t]) => h('option', { value: v, selected: filter.lack === v }, t))),
         on && button('조건 지우기', () => ((filter = { ...EMPTY }), draw()), 'link'),
         on && h('span', { class: 'mute' }, `${shown}개`),
         h('span', { class: 'grow' }),
         h('select', { 'aria-label': '정렬', onchange: (e: Event) => ((sort = (e.target as HTMLSelectElement).value as Sort), localStorage.setItem('dm.sort', sort), draw()) },
           ([['new', '최근 날짜부터'], ['old', '오래된 날짜부터'], ['added', '최근에 담은 순']] as const).map(([v, t]) => h('option', { value: v, selected: sort === v }, t))),
+        dense && h('a', { class: 'btn quiet', href: '#/groups' }, '묶음'),
+        dense && showPlace() && h('a', { class: 'btn quiet', href: '#/places' }, '장소'),
         button(picked ? '고르기 끝' : '여러 개 고르기', () => ((picked = picked ? null : new Set()), draw()), 'quiet'),
       ].filter(Boolean) as Node[]),
     );
@@ -112,19 +159,18 @@ export function timeline(): View {
     if (!w || Math.abs(w - width) < 1) return;
     width = w;
     const gap = innerWidth < 700 ? 3 : 6;
-    const target = innerWidth < 700 ? 150 : Math.min(300, Math.max(200, w / 4.2));
+    const target = dense ? (innerWidth < 700 ? 84 : 118) : innerWidth < 700 ? 150 : Math.min(300, Math.max(200, w / 4.2));
     for (const s of sections) {
-      const boxes = justify(s.list.map(ratioOf), w, target, gap);
+      const boxes = (s.boxes = justify(s.list.map(ratioOf), w, target, gap));
       let total = 0;
       let x = 0;
-      boxes.forEach((b, i) => {
-        const e = s.grid.children[i] as HTMLElement;
-        e.style.width = `${Math.floor(b.w * 100) / 100}px`;
-        e.style.height = `${Math.round(b.h)}px`;
+      boxes.forEach((b) => {
         if (x === 0) total += Math.round(b.h) + gap;
         x += b.w + gap;
         if (x >= w - 1) x = 0;
       });
+      s.grid.style.minHeight = `${Math.max(0, total - gap)}px`;
+      if (s.near) fill(s);
       // 화면 밖의 달은 그리지 않되 높이는 정확히 알려 스크롤이 튀지 않게 한다
       s.el.style.containIntrinsicSize = `auto ${total + (innerWidth < 700 ? 60 : 30)}px`;
     }
@@ -132,8 +178,10 @@ export function timeline(): View {
 
   function draw() {
     release(body);
+    near.disconnect();
     const all = active();
     const list = all.filter((m) => matches(m, filter)).sort((a, b) => (sort === 'added' ? b.createdAt - a.createdAt : sort === 'old' ? a.capturedAt - b.capturedAt : b.capturedAt - a.capturedAt));
+    order = list.map((m) => m.id);
     root.classList.toggle('empty', !all.length);
     if (!all.length) {
       root.replaceChildren(empty());
@@ -145,7 +193,7 @@ export function timeline(): View {
     sections = [];
     width = 0;
     const out: Node[] = [];
-    if (!picked && sort !== 'added' && !Object.values(filter).some(Boolean)) {
+    if (!dense && !picked && sort !== 'added' && !Object.values(filter).some(Boolean)) {
       const b = onThisDayBanner(all);
       if (b) out.push(b);
       // 옛 사진을 담으면 한참 아래에 들어가므로 방금 담은 것을 위에서 보여 준다
@@ -154,9 +202,11 @@ export function timeline(): View {
     }
     if (!list.length) out.push(h('p', { class: 'none' }, '이 조건에 맞는 기억이 없습니다.'));
     const section = (id: string, label: Node, items: MemoryRecord[]) => {
-      const grid = h('div', { class: 'grid' }, items.map(cell));
+      const grid = h('div', { class: 'grid' });
       const el = h('section', { class: 'month', id }, label, grid);
-      sections.push({ el, list: items, grid });
+      const part: Part = { el, list: items, grid, boxes: [], near: false };
+      sections.push(part);
+      parts.set(el, part);
       return el;
     };
     if (sort === 'added') {
@@ -174,6 +224,12 @@ export function timeline(): View {
       }
     body.replaceChildren(...out);
     layout();
+    // 첫 화면은 기다리지 않고 바로 채운다
+    for (const s of sections) {
+      const r = s.el.getBoundingClientRect();
+      if (r.top < innerHeight && r.bottom > 0) (s.near = true), fill(s);
+      near.observe(s.el);
+    }
     mark();
     drawBar();
   }
@@ -210,7 +266,7 @@ export function timeline(): View {
     const n = picked.size;
     const act = (label: string, f: () => void, kind = '') => button(label, f, kind, { disabled: !n });
     const add = (key: 'albums' | 'tags' | 'people', label: string) => act(label, () => void bulk(label, key));
-    bar.replaceChildren(h('b', {}, n ? `${n}개 고름` : '사진을 눌러 고르세요'), add('albums', '앨범에 넣기'), add('tags', '태그 달기'), add('people', '사람 넣기'), act('장소 적기', () => void bulk('장소 적기', 'location')), act('휴지통으로', () => void trash(), 'danger'));
+    bar.replaceChildren(h('b', {}, n ? `${n}개 고름` : '사진을 눌러 고르세요'), add('albums', '앨범에 넣기'), add('tags', '태그 달기'), add('people', '사람 넣기'), act('묶음에 넣기', () => void addToGroup([...picked!]).then((ok) => ok && ((picked = null), draw()))), act('장소 적기', () => void bulk('장소 적기', 'location')), act('휴지통으로', () => void trash(), 'danger'));
   }
   const chosen = () => [...picked!].map((id) => memories.get(id)).filter((m): m is MemoryRecord => Boolean(m));
   async function apply(next: MemoryRecord[], text: string) {
@@ -236,7 +292,8 @@ export function timeline(): View {
   const ro = new ResizeObserver(() => layout());
   return {
     el: h('div', { class: 'page' }, root, bar),
-    title: '타임라인',
+    title: dense ? '보관 모드' : '타임라인',
+    order: () => order,
     mounted: () => {
       draw();
       ro.observe(body);
@@ -245,6 +302,7 @@ export function timeline(): View {
     destroy: () => {
       off();
       ro.disconnect();
+      near.disconnect();
       removeEventListener('scroll', onScroll);
       release(body);
     },

@@ -1,12 +1,14 @@
 // 사진 속으로: 전시실의 액자를 지나 들어온 화면
 import { analyzePhoto } from '../ai/client';
-import { bytesOf, downloaded, unavailable } from '../ai/models';
+import { bytesOf, downloaded, madeBy, unavailable } from '../ai/models';
 import { DrawError, quota } from '../ai/surround';
-import { explain } from '../data/db';
-import { bestFile, coverOf, deleteSphere, getFile, memories, putWalk } from '../data/repo';
+import { explain, getMeta, setMeta } from '../data/db';
+import { looksOf } from '../ai/semantic';
+import { bestFile, coverOf, deleteSphere, derivedOf, getFile, memories, putWalk } from '../data/repo';
 import { size } from '../data/storage';
 import type { MediaAsset, MemoryRecord } from '../data/types';
 import type { Inside } from '../engine/inside';
+import { PRESETS, type Kind } from '../engine/preset';
 import { awake, button, confirm, fmtDate, h, iconButton, reduced, toast } from './dom';
 import { begun, drawNow, queue } from './drawing';
 import { nameOf } from './photo';
@@ -28,7 +30,40 @@ export function insideView(id: string): View {
   let sphere = false;
   let off = () => {};
   let busy = '';
-  const leave = () => (location.hash = '#/');
+  let leaving = false;
+  async function leave() {
+    if (leaving) return;
+    leaving = true;
+    // 화면 갱신이 멈춘 창에서도 나갈 수 있게 오래 기다리지 않는다
+    await Promise.race([inside?.leave(), new Promise((ok) => setTimeout(ok, 1500))]);
+    if (!gone) location.hash = '#/';
+  }
+  /** 3D 를 멈추고 원본 사진을 그대로 보인다 */
+  function still(why: string) {
+    inside?.dispose();
+    inside = null;
+    cover.hidden = false;
+    cover.classList.add('whole');
+    canvas.hidden = true;
+    where.textContent = why;
+    bar.replaceChildren(iconButton('close', '전시실로 나가기', () => void leave()), h('span', { class: 'grow' }), button('3D 다시 켜기', () => location.reload(), 'quiet'), h('a', { class: 'btn quiet', href: `#/m/${id}` }, '기억 열기'));
+  }
+  // ---------- 입체감 ----------
+  /** 사용자가 사진마다 고른 값. 고르지 않았으면 짐작한 종류를 쓴다 */
+  let taste: { kind?: Kind; relief?: number } = {};
+  let guessed: Kind = 'plain';
+  const keep = () => void setMeta(`depth:${id}`, taste).catch(() => {});
+  function depthBox(): HTMLElement {
+    const kind = () => taste.kind ?? guessed;
+    const range = h('input', { type: 'range', min: '0', max: '100', value: String(Math.round((taste.relief ?? PRESETS[kind()].relief) * 100)), 'aria-label': '입체감', oninput: () => inside?.setRelief(Number(range.value) / 100), onchange: () => ((taste.relief = Number(range.value) / 100), keep()) });
+    const pick = h('select', { 'aria-label': '사진 종류', onchange: () => {
+      taste = pick.value ? { kind: pick.value as Kind } : {};
+      keep();
+      inside?.setKind(kind());
+      range.value = String(Math.round(PRESETS[kind()].relief * 100));
+    } }, h('option', { value: '' }, `저절로 (${PRESETS[guessed].name})`), (Object.keys(PRESETS) as Kind[]).filter((k) => k !== 'plain').map((k) => h('option', { value: k, selected: taste.kind === k }, PRESETS[k].name)));
+    return h('details', { class: 'depthbox' }, h('summary', { class: 'btn quiet' }, '입체감'), h('div', {}, h('label', {}, '깊이', range), h('label', {}, '사진 종류', pick), h('small', {}, '사진 한 장으로 추정한 깊이입니다. 가장자리가 늘어나 보이면 깊이를 줄이세요.')));
+  }
 
   const say = (s: string) => {
     busy = s;
@@ -40,15 +75,18 @@ export function insideView(id: string): View {
     status.hidden = !s;
   };
   function drawBar(m: MemoryRecord, a: MediaAsset) {
+    // 사진으로 바꿔 보는 중이면 3D 단추를 다시 그리지 않는다
+    if (!inside) return;
     const off = { disabled: Boolean(busy) };
     bar.replaceChildren(...([
-      iconButton('close', '전시실로 나가기', leave),
+      iconButton('close', '전시실로 나가기', () => void leave()),
       h('div', { class: 'name' }, h('b', {}, nameOf(m)), h('span', {}, fmtDate(m.capturedAt))),
       h('span', { class: 'grow' }),
       tilt(),
       button('정면으로', () => inside?.home(), 'quiet'),
+      deep && depthBox(),
       !deep && button('입체로 만들기', () => void addDepth(m, a, true), 'quiet', off),
-      sphere ? button('그린 풍경 지우기', () => void removeSphere(m, a), 'quiet', off) : button(begun(id) ? '이어서 그리기' : '주변까지 되살리기', () => void surround(), '', { disabled: Boolean(queue.state(id)) }),
+      sphere ? button('그린 풍경 지우기', () => void removeSphere(m, a), 'quiet', off) : button(begun(id) ? '이어서 그리기' : derivedOf(a.id, 'sphere')?.generationStatus === 'failed' ? '주변 다시 그리기' : '주변까지 되살리기', () => void surround(), '', { disabled: Boolean(queue.state(id)) }),
       h('a', { class: 'btn quiet', href: `#/m/${m.id}` }, '기억 열기'),
     ].filter(Boolean) as Node[]));
   }
@@ -90,14 +128,19 @@ export function insideView(id: string): View {
       drawBar(m, a);
       try {
         s = await awake(analyzePhoto(photo, m.capturedAt, (x) => busy && say(x)));
-        await putWalk(m.id, s);
+        await putWalk(m.id, s, s.quality === 'ai' ? madeBy('depth') : undefined);
       } catch (e) {
         toast(`입체로 만들지 못했습니다: ${explain(e)}`);
       }
       say('');
     }
     if (gone || !s) return gone ? undefined : drawBar(m, a);
-    await inside?.setDepth({ id: m.id, date: m.capturedAt, title: nameOf(m), story: '', source: m.source, photo, scene: s });
+    const [k, t] = await Promise.all([inside?.setDepth({ id: m.id, date: m.capturedAt, title: nameOf(m), story: '', source: m.source, photo, scene: s }, looksOf(m)), getMeta<typeof taste>(`depth:${id}`).catch(() => undefined)]);
+    if (gone || !k) return;
+    guessed = k;
+    taste = t ?? {};
+    const use = taste.kind && taste.kind in PRESETS ? taste.kind : guessed;
+    inside?.setKind(use, taste.relief);
     deep = true;
     if (!gone) drawBar(m, a);
   }
@@ -130,7 +173,7 @@ export function insideView(id: string): View {
   async function start() {
     const m = memories.get(id);
     const a = m && coverOf(m);
-    if (!m || a?.type !== 'image') return void (bar.replaceChildren(iconButton('close', '전시실로 나가기', leave)), (where.textContent = '들어갈 사진이 없습니다.'));
+    if (!m || a?.type !== 'image') return void (bar.replaceChildren(iconButton('close', '전시실로 나가기', () => void leave())), (where.textContent = '들어갈 사진이 없습니다.'));
     standAt(id);
     const file = await bestFile(a, 'view');
     if (gone) return;
@@ -141,14 +184,16 @@ export function insideView(id: string): View {
     try {
       inside = new Inside(canvas, photo, air, reduced());
     } catch {
-      bar.replaceChildren(iconButton('close', '전시실로 나가기', leave));
+      bar.replaceChildren(iconButton('close', '전시실로 나가기', () => void leave()));
       return void (where.textContent = '이 브라우저에서는 3D 화면(WebGL)을 켤 수 없습니다.');
     }
     inside.onAim = aim;
+    inside.onLost = () => still('그래픽 장치가 끊겨 사진을 그대로 보여 줍니다.');
+    inside.onSlow = () => toast('이 기기에서는 3D 가 느립니다.', { action: ['사진으로 보기', () => still('사진을 그대로 보여 줍니다.')] });
     aim(true);
     drawBar(m, a);
     canvas.focus();
-    requestAnimationFrame(() => requestAnimationFrame(() => (cover.hidden = true)));
+    requestAnimationFrame(() => requestAnimationFrame(() => inside && (cover.hidden = true)));
     if (import.meta.env.DEV) Object.assign(window, { __inside: inside });
     if (drawn) await showSphere(drawn).then(() => drawBar(m, a)).catch(() => toast('그려 둔 풍경을 읽지 못했습니다.'));
     // 뒤에서 그리는 중이면 진행을 보이고, 끝나면 바로 펼친다
@@ -165,7 +210,7 @@ export function insideView(id: string): View {
     follow();
     await addDepth(m, a, false);
   }
-  addEventListener('keydown', (e) => e.key === 'Escape' && !document.querySelector('dialog[open]') && leave(), { signal: ctl.signal });
+  addEventListener('keydown', (e) => e.key === 'Escape' && !document.querySelector('dialog[open]') && void leave(), { signal: ctl.signal });
   return {
     el: root,
     title: '사진 속으로',
