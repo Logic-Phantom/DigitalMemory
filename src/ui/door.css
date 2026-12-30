@@ -27,7 +27,13 @@
 @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
 
 /* 좁은 화면: 문 아래쪽에 암호판을 세운다 */
-@media (max-width: 760px), (max-aspect-ratio: 105/100) {
+@media (max-width: 540px), (max-aspect-ratio: 105/100) {
   .d-panel { left: 50%; top: auto; bottom: max(18px, env(safe-area-inset-bottom)); width: min(360px, calc(100% - 28px)); margin-left: calc(min(360px, 100% - 28px) / -2); padding: 18px 20px; gap: 10px; }
+}
+/* 눕힌 휴대폰: 문을 가리지 않게 암호판을 줄인다 */
+@media (min-width: 541px) and (min-aspect-ratio: 105/100) and (max-height: 430px) {
+  .d-panel { width: min(320px, 46vw); padding: 16px 18px; gap: 8px; }
+  .d-panel h1 { font-size: 18px; }
+  .d-panel p { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .no .d-panel { animation: none; } }

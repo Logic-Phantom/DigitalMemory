@@ -84,8 +84,9 @@ class Scene {
     c.rotation.set(0, 0, 0);
     c.updateMatrixWorld();
     const p = new THREE.Vector3(DOOR.width / 2 + 0.44, 1.98, DOOR.thick).project(c);
-    front.style.setProperty('--x', `${Math.round(Math.min(w - 336, ((p.x + 1) / 2) * w))}px`);
-    front.style.setProperty('--y', `${Math.round(Math.max(70, Math.min(h - 330, ((1 - p.y) / 2) * h)))}px`);
+    const { offsetWidth: pw, offsetHeight: ph } = front.querySelector<HTMLElement>('.d-panel')!;
+    front.style.setProperty('--x', `${Math.round(Math.min(w - pw - 16, ((p.x + 1) / 2) * w))}px`);
+    front.style.setProperty('--y', `${Math.round(Math.max(14, Math.min(h - ph - 20, ((1 - p.y) / 2) * h)))}px`);
     this.wake();
   }
   private wake() {
