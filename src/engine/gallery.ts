@@ -185,7 +185,8 @@ export class Gallery {
     b.probe = this.stage.capture(b.hall.eye.clone().add(b.hall.group.position));
     for (const [x, v] of shown) x.hall.group.visible = v;
     b.hall.light(b.probe.env, b.probe.cube);
-    if (b === this.here && !this.intro) for (const g of this.gates.values()) g.door.light(b.probe.env);
+    // 문 앞에서 열 문만 바깥 방의 빛을 받는다
+    if (b === this.here) for (const g of this.gates.values()) if (g !== this.intro?.gate) g.door.light(b.probe.env);
   }
 
   // ---------- 문 앞에서 시작하기 ----------
@@ -500,7 +501,10 @@ export class Gallery {
   private input() {
     const o = { signal: this.ctl.signal };
     const pts = new Map<number, { x: number; y: number }>();
+    // 누른 곳에서 가장 멀리 간 거리. 손가락은 누르는 동안 조금 흔들리므로 더 봐준다
     let moved = 0;
+    let from = { x: 0, y: 0 };
+    const slip = (e: PointerEvent) => moved > (e.pointerType === 'touch' ? 12 : 6);
     let pinch = 0;
     const gap = () => {
       const [a, b] = [...pts.values()];
@@ -510,25 +514,26 @@ export class Gallery {
       this.el.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       moved = pts.size === 1 ? 0 : 99;
+      from = { x: e.clientX, y: e.clientY };
       pinch = gap();
     }, o);
     this.el.addEventListener('pointermove', (e) => {
       const p = pts.get(e.pointerId);
       if (!p) return void (this.el.style.cursor = this.hit(e) ? 'pointer' : 'grab');
       const [dx, dy] = [e.clientX - p.x, e.clientY - p.y];
-      moved += Math.abs(dx) + Math.abs(dy);
+      moved = Math.max(moved, Math.hypot(e.clientX - from.x, e.clientY - from.y));
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       const k = (2 * this.lens) / this.el.clientHeight;
       if (pts.size > 1) {
         const d = gap();
         if (pinch && d) this.walk((d - pinch) * k * 2.4);
         pinch = d;
-      } else if (moved > 6) this.turn(dx * k, dy * k * 0.7);
+      } else if (slip(e)) this.turn(dx * k, dy * k * 0.7);
     }, o);
     const up = (e: PointerEvent) => {
       const had = pts.delete(e.pointerId);
       pinch = gap();
-      if (!had || pts.size || moved > 6 || e.type === 'pointercancel') return;
+      if (!had || pts.size || slip(e) || e.type === 'pointercancel') return;
       const h = this.hit(e);
       if (h?.gate !== undefined) return this.goRoom(h.gate > this.room ? h.gate : h.gate - 1);
       if (h?.frame !== undefined) return this.look(h.frame, true);

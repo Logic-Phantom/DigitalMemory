@@ -34,6 +34,7 @@ export class Stage {
   private size = { w: 1, h: 1 };
   private quality = 1;
   private slow: number[] = [];
+  private span = 40;
   private top: number;
 
   constructor(readonly el: HTMLCanvasElement) {
@@ -100,26 +101,35 @@ export class Stage {
   /** 움직이는 동안 느리면 해상도를 낮춘다. 내린 뒤에는 이 화면에서 다시 올리지 않는다 */
   pace(ms: number) {
     this.slow.push(ms);
-    if (this.slow.length < 40) return;
-    const mid = this.slow.sort((a, b) => a - b)[20]!;
+    if (this.slow.length < this.span) return;
+    const mid = this.slow.sort((a, b) => a - b)[this.span >> 1]!;
     this.slow = [];
     if (mid < 22 || this.quality < 0.55) return;
+    // 절전 모드처럼 화면이 느리게 바뀌는 것이면 해상도를 낮춰도 흐려지기만 한다
+    if (this.cost(2) < 15) return void (this.span = 400);
+    this.span = 40;
     this.quality = clamp(this.quality * 0.82, 0.5, 1);
     this.resize(this.size.w, this.size.h);
   }
 
-  /** 움직이기 전에 한 장 그리는 시간을 재어 이 기기가 감당할 해상도를 미리 고른다. 걷는 도중에 화질이 바뀌지 않는다 */
-  tune() {
+  /** GPU 가 끝낼 때까지 n 장을 그려 보고 가장 빨랐던 시간(ms) */
+  private cost(n: number) {
     const gl = this.renderer.getContext();
     const px = new Uint8Array(4);
-    const once = () => {
+    let best = Infinity;
+    for (let i = 0; i < n; i++) {
       const t = performance.now();
       this.render();
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      return performance.now() - t;
-    };
-    once();
-    const ms = Math.min(once(), once());
+      best = Math.min(best, performance.now() - t);
+    }
+    return best;
+  }
+  /** 움직이기 전에 한 장 그리는 시간을 재어 이 기기가 감당할 해상도를 미리 고른다. 걷는 도중에 화질이 바뀌지 않는다 */
+  tune() {
+    // 처음 몇 장은 셰이더와 사진을 올리느라 느리므로 여러 장 가운데 가장 빠른 것을 본다
+    let ms = this.cost(3);
+    if (ms >= 15) ms = Math.min(ms, this.cost(5));
     if (ms < 15) return;
     this.quality = clamp(Math.sqrt(14 / ms), 0.5, 1);
     this.resize(this.size.w, this.size.h);
