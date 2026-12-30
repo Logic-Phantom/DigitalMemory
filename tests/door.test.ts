@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Budget } from '../worker/budget';
 import { COOKIE, TRIES, door, pass, type DoorEnv } from '../worker/door';
+import { CSP } from '../worker/headers';
 
 const O = 'https://memory.example';
 const CODE = 'correct-horse-battery';
@@ -15,7 +16,7 @@ function setup(over: Partial<DoorEnv> = {}) {
     }
     return rooms.get(n)!;
   };
-  const assets = vi.fn(async (r: Request) => (/\.css$/.test(r.url) && !r.url.includes('none') ? new Response('css', { headers: { 'content-type': 'text/css' } }) : new Response('<p><!--note--></p>', { headers: { 'content-type': 'text/html' } })));
+  const assets = vi.fn(async (r: Request) => (/\.(css|js)$/.test(r.url) && !r.url.includes('none') ? new Response(r.url.split('.').at(-1), { headers: { 'content-type': 'text/css' } }) : new Response('<p><!--note--></p>', { headers: { 'content-type': 'text/html' } })));
   const env: DoorEnv = { OWNER_CODE: CODE, ASSETS: { fetch: assets }, BUDGET: { idFromName: (n) => n, get: (id) => ({ fetch: (u) => budget(id as string).fetch(new Request(u)) }) }, ...over };
   const app = vi.fn(async () => new Response('APP'));
   const get = (p: string, h: Record<string, string> = {}) => door(new Request(O + p, { headers: { accept: 'text/html', ...h } }), env, app);
@@ -26,15 +27,23 @@ function setup(over: Partial<DoorEnv> = {}) {
 describe('문지기', () => {
   it('암호가 없으면 앱, 코드, 모델, API 를 모두 막는다', async () => {
     const { get, app } = setup();
-    for (const p of ['/', '/index.html', '/door', '/assets/index-a.js', '/models/x.onnx', '/assets/../assets/index-a.js', '/assets/index-a.js?x=.css', '/api/google/status', '/api/sphere/draw']) expect((await get(p)).status).toBe(401);
+    for (const p of ['/', '/index.html', '/door', '/assets/index-a.js', '/models/x.onnx', '/assets/../assets/index-a.js', '/assets/index-a.js?x=.css', '/assets/gallery-a.js', '/assets/doorway-a.js', '/assets/xdoor-a.js', '/assets/door-a.js/../index-a.js', '/assets/door-a.js.map', '/door-a.js', '/api/google/status', '/api/sphere/draw']) expect((await get(p)).status).toBe(401);
     expect(await (await get('/assets/index-a.js', { accept: '*/*' })).text()).toBe('locked');
     for (const c of ['x', '9999999999999.abcd', `${Date.now() + 1e9}.`, await pass('other-password-1234'), await pass(CODE, Date.now() - 1), (await pass(CODE)).replace(/^\d/, '9')]) expect((await get('/', { cookie: `${COOKIE}=${c}` })).status).toBe(401);
     expect(app).not.toHaveBeenCalled();
   });
-  it('암호 화면에 필요한 스타일만 내주고, 없는 파일에 앱 화면을 주지 않는다', async () => {
+  it('암호 화면에 필요한 스타일과 문 앞 방의 코드만 내주고, 없는 파일에 앱 화면을 주지 않는다', async () => {
     const { get } = setup();
     expect(await (await get('/assets/door-a.css')).text()).toBe('css');
+    expect(await (await get('/assets/door-a_B-1.js')).text()).toBe('js');
     expect((await get('/assets/none.css')).status).toBe(404);
+    expect((await get('/assets/door-none.js')).status).toBe(404);
+  });
+  it('암호 화면에도 앱과 같은 보안 머리말을 붙인다', async () => {
+    const { get } = setup();
+    const h = (await get('/')).headers;
+    expect(h.get('content-security-policy')).toBe(CSP);
+    expect([h.get('x-frame-options'), h.get('x-content-type-options'), h.get('cache-control')]).toEqual(['DENY', 'nosniff', 'no-store']);
   });
   it('맞는 암호면 쿠키를 주고 그 쿠키로 들어간다', async () => {
     const { get, enter } = setup();

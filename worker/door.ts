@@ -1,4 +1,6 @@
 // 문지기. 암호를 넣은 브라우저에만 앱을 내준다. 화면에서 가리는 것이 아니라 서버가 앱 코드와 API 를 아예 보내지 않는다.
+import { guard } from './headers';
+
 export interface DoorEnv {
   OWNER_CODE?: string;
   ASSETS: { fetch(req: Request): Promise<Response> };
@@ -64,8 +66,9 @@ export async function door(req: Request, env: DoorEnv, next: () => Promise<Respo
     return typeof typed === 'string' && (await same(typed.trim(), code)) ? go('/', await pass(code)) : go('/?door=wrong');
   }
 
-  // 암호 화면을 꾸미는 데 쓰는 스타일과 글꼴만 누구나 받을 수 있다
-  if (req.method === 'GET' && (path === '/favicon.svg' || /^\/assets\/[\w.-]+\.(css|woff2?)$/.test(path))) {
+  // 암호 화면을 그리는 데 쓰는 스타일, 글꼴, 문 앞 방의 코드(door-*.js)만 누구나 받을 수 있다.
+  // 이 이름의 파일에 앱의 코드가 섞이지 않는지는 빌드가 확인한다(vite.config.ts)
+  if (req.method === 'GET' && (path === '/favicon.svg' || /^\/assets\/([\w.-]+\.(css|woff2?)|door-[\w-]+\.js)$/.test(path))) {
     const r = await env.ASSETS.fetch(req);
     return r.headers.get('content-type')?.startsWith('text/html') ? new Response('not found', { status: 404 }) : r;
   }
@@ -75,8 +78,9 @@ export async function door(req: Request, env: DoorEnv, next: () => Promise<Respo
   const page = await (await env.ASSETS.fetch(new Request(`${url.origin}/door`))).text();
   const asked = url.searchParams.get('door') ?? '';
   const note = !code ? NOTE.setup! : Object.hasOwn(NOTE, asked) ? NOTE[asked]! : '';
-  return new Response(page.replace('<!--note-->', note), {
+  // 암호가 맞으면 앱이 이 문서 안에서 이어서 돈다. 그래서 앱과 똑같은 보안 머리말을 붙인다
+  return guard(new Response(page.replace('<!--note-->', note), {
     status: code ? 401 : 503,
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin' },
-  });
+    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+  }));
 }

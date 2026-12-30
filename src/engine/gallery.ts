@@ -1,266 +1,103 @@
-// 흰 전시실. 빛나는 천장과 대리석 바닥이 있는 방의 벽에 내 사진을 건다.
-// 빛은 미리 그려 둔 음영으로 표현하고, 멈춰 있을 때는 그리지 않아 내장 그래픽에서도 가볍다.
+// 내 사진을 건 전시실. 문을 열고 들어와 사람의 눈높이로 걸으며, 옆 방으로는 문을 지나 간다.
+// 빛은 방을 지을 때 한 번 굽고(bake.ts), 멈춰 있을 때는 그리지 않아 내장 그래픽에서도 가볍다.
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { CEILING, EYE, hang, type Plan, type Wall } from './hang';
-import { clamp, rng } from './spring';
+import { Baker } from './bake';
+import { DAY, Foyer, GLARE, stand } from './foyer';
+import { Hall, drop, type Frame, type Piece } from './hall';
+import { DOOR, EYE, hang, type Plan } from './hang';
+import { Door } from './joinery';
+import { makeMatter, type Matter } from './matter';
+import { Spring, clamp, smoothstep } from './spring';
+import { Bin, Stage } from './stage';
+import { BODY, MARGIN, Walker, crosses, pushOut, route, vantage, type Point } from './stroll';
 
-export interface Piece {
-  id: string;
-  ratio: number;
-  /** 가까이 볼 때 full=true 로 큰 사진을 달라고 한다 */
-  load: (full: boolean) => Promise<Blob>;
-}
+export type { Piece } from './hall';
 export interface Room {
   label: string;
   pieces: Piece[];
 }
-interface Frame {
-  piece: Piece;
-  w: number;
-  h: number;
-  at: THREE.Vector3;
-  /** 벽에서 방 안쪽을 향하는 방향 */
-  out: THREE.Vector3;
-  print: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
-  state: 'none' | 'small' | 'full';
+interface Probe {
+  cube: THREE.CubeTexture;
+  env: THREE.Texture;
+  dispose(): void;
 }
-interface Pose {
+interface Built {
+  hall: Hall;
+  plan: Plan;
+  key: string;
+  /** 방 가운데의 월드 좌표 */
   x: number;
-  y: number;
   z: number;
-  yaw: number;
-  pitch: number;
+  probe: Probe | null;
+  /** 사진이 다 걸린 뒤에 다시 찍었는지 */
+  settled: boolean;
 }
-const MARGIN = 0.75;
-const BLANK = '#dcdcda';
-
-function paint(w: number, h: number, f: (g: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  f(c.getContext('2d')!);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
+/** 문 하나. 번호는 그 문으로 들어가는 방 */
+interface Gate {
+  door: Door;
+  bin: Bin;
+  x: number;
+  z: number;
+  l: Spring;
+  r: Spring;
+  want: number;
 }
-
-/** 옅은 회색 결이 흐르는 흰 대리석 */
-const marble = () =>
-  paint(1024, 1024, (g) => {
-    const r = rng(11);
-    g.fillStyle = '#f1f1f0';
-    g.fillRect(0, 0, 1024, 1024);
-    g.filter = 'blur(26px)';
-    for (let i = 0; i < 46; i++) {
-      g.fillStyle = `rgba(150,152,156,${0.05 + r() * 0.1})`;
-      g.beginPath();
-      g.ellipse(r() * 1024, r() * 1024, 60 + r() * 190, 14 + r() * 46, 0.7 + r() * 0.5, 0, 7);
-      g.fill();
-    }
-    for (let i = 0; i < 30; i++) {
-      g.filter = `blur(${i % 3 ? 0.7 : 3}px)`;
-      g.strokeStyle = `rgba(118,121,127,${0.1 + r() * 0.22})`;
-      g.lineWidth = 0.6 + r() * (i % 3 ? 1.4 : 5);
-      let [x, y] = [r() * 1200 - 200, r() * 1024];
-      g.beginPath();
-      g.moveTo(x, y);
-      for (let k = 0; k < 14; k++) g.lineTo((x += 20 + r() * 60), (y += 46 * (r() - 0.24)));
-      g.stroke();
-    }
-    g.filter = 'none';
-    // 큰 판석의 이음매
-    g.strokeStyle = 'rgba(110,112,116,.34)';
-    g.lineWidth = 1.5;
-    g.strokeRect(0, 0, 1024, 1024);
-  });
-
-const FRAMES = [
-  { color: '#17171a', rough: 0.45, metal: 0, width: 0.05 },
-  { color: '#4a3221', rough: 0.5, metal: 0, width: 0.06 },
-  { color: '#b58a4c', rough: 0.36, metal: 0.55, width: 0.055 },
-  { color: '#c9a273', rough: 0.6, metal: 0, width: 0.042 },
-  { color: '#8f8f90', rough: 0.34, metal: 0.6, width: 0.04 },
-  { color: '#1d1c1c', rough: 0.4, metal: 0, width: 0.032 },
-];
+const OPEN = 1.52;
+/** 세로 화면에서는 아래쪽을 설명 카드가 가리므로 앞에 선 사진을 화면의 이만큼 위로 올린다 */
+const LIFT = 0.15;
+/** 크게 읽어 둘 사진의 수. 넘으면 오래전에 본 것부터 작은 것으로 되돌린다 */
+const SHARP = 6;
 
 export class Gallery {
   onFocus: (id: string | null, room: number) => void = () => {};
   onOpen: (id: string) => void = () => {};
   /** 사진이 화면을 가득 채울 만큼 다가간 뒤에 부른다 */
   onEnter: (id: string) => void = () => {};
-  private diving = false;
-  private renderer: THREE.WebGLRenderer;
-  private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(58, 1, 0.05, 80);
+  private stage: Stage;
+  private baker: Baker;
+  private matter: Matter;
+  private walker: Walker;
   private rooms: Room[] = [];
   private room = -1;
-  private built = '';
-  private plan: Plan = hang([]);
-  private frames: Frame[] = [];
-  private hall = new THREE.Group();
-  /** 방 하나를 헐 때 함께 버릴 것 */
-  private trash: { dispose(): void }[] = [];
-  private keep: { dispose(): void }[] = [];
-  private pos: Pose = { x: 0, y: EYE, z: 0, yaw: 0, pitch: 0 };
-  private goal: Pose = { ...this.pos };
+  private built = new Map<number, Built>();
+  private gates = new Map<number, Gate>();
   private focus = -1;
+  private diving = false;
+  /** 문을 지나 옆 방으로 가는 중 */
+  private trip: { to: number; gate: number; ahead: boolean } | null = null;
+  private intro: { gate: Gate; foyer: Foyer; probe: Probe; t: number; far: number; shift: { x: number; y: number }; inside: () => void; went: boolean } | null = null;
+  private lift = new Spring(0, 0.8);
   private raf = 0;
   private last = 0;
   private swap = 0;
+  private idle = 0;
+  private loading = 0;
+  private count = 0;
   private dead = false;
+  private lost = false;
+  private coarse = matchMedia('(pointer: coarse)').matches;
   private ro: ResizeObserver;
   private ctl = new AbortController();
-  private tex: Record<'floor' | 'panel' | 'beamSide' | 'beamUnder' | 'pool' | 'wall' | 'soft' | 'round', THREE.Texture>;
-  private wood: THREE.MeshStandardMaterial[];
-  private mat = new THREE.MeshBasicMaterial({ color: '#f7f6f3' });
-  private stone: THREE.MeshStandardMaterial[];
+  private ray = new THREE.Raycaster();
 
-  constructor(private el: HTMLCanvasElement, private still: boolean) {
-    this.renderer = new THREE.WebGLRenderer({ canvas: el, antialias: true });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    this.scene.background = new THREE.Color('#eeeeed');
-    const pm = new THREE.PMREMGenerator(this.renderer);
-    const env = pm.fromScene(new RoomEnvironment(), 0.04);
-    pm.dispose();
-    this.scene.environment = env.texture;
-    this.scene.environmentIntensity = 0.55;
-    const sun = new THREE.DirectionalLight('#ffffff', 1.35);
-    sun.position.set(0.5, 4, 1.2);
-    this.scene.add(sun, new THREE.HemisphereLight('#ffffff', '#c9c9c8', 0.9), this.hall);
-
-    const floor = marble();
-    floor.wrapS = floor.wrapT = THREE.RepeatWrapping;
-    // 천을 팽팽하게 씌운 조명판. 가운데가 밝고 틀에 가까울수록 조금 어둡다
-    const panel = paint(512, 512, (g) => {
-      const r = rng(31);
-      g.fillStyle = '#ffffff';
-      g.fillRect(0, 0, 512, 512);
-      // 천 뒤로 은은히 비치는 등 줄
-      g.filter = 'blur(20px)';
-      for (let i = 0; i < 6; i++) {
-        g.fillStyle = 'rgba(226,230,235,.4)';
-        g.fillRect(0, i * 88 + 14, 512, 30);
-      }
-      g.filter = 'none';
-      for (const [x0, y0, x1, y1] of [[0, 0, 120, 0], [512, 0, 392, 0], [0, 0, 0, 120], [0, 512, 0, 392]] as const) {
-        const l = g.createLinearGradient(x0, y0, x1, y1);
-        l.addColorStop(0, 'rgba(128,134,143,.42)');
-        l.addColorStop(0.3, 'rgba(168,174,182,.15)');
-        l.addColorStop(1, 'rgba(170,176,184,0)');
-        g.fillStyle = l;
-        g.fillRect(0, 0, 512, 512);
-      }
-      for (let i = 0; i < 5000; i++) {
-        g.fillStyle = `rgba(120,126,134,${r() * 0.07})`;
-        g.fillRect(r() * 512, r() * 512, 1, 1 + r() * 2);
-      }
-    });
-    // 보의 옆면은 판에서 나온 빛을 받아 위가 밝다
-    const beamSide = paint(8, 128, (g) => {
-      const l = g.createLinearGradient(0, 0, 0, 128);
-      l.addColorStop(0, '#f1f2f3');
-      l.addColorStop(0.4, '#cdcfd1');
-      l.addColorStop(0.9, '#a3a5a8');
-      l.addColorStop(1, '#84868a');
-      g.fillStyle = l;
-      g.fillRect(0, 0, 8, 128);
-    });
-    // 아랫면: 금속 결, 양 끝의 밝은 모서리, 가운데 홈
-    const beamUnder = paint(1024, 64, (g) => {
-      const r = rng(41);
-      g.fillStyle = '#707378';
-      g.fillRect(0, 0, 1024, 64);
-      for (let i = 0; i < 900; i++) {
-        g.fillStyle = `rgba(${r() > 0.5 ? '255,255,255' : '20,22,26'},${r() * 0.07})`;
-        g.fillRect(r() * 1024, r() * 64, 60 + r() * 220, 1);
-      }
-      g.fillStyle = '#2c2e32';
-      g.fillRect(0, 28, 1024, 8);
-      g.fillStyle = '#94979c';
-      g.fillRect(0, 36, 1024, 1.5);
-      g.fillStyle = '#b9bcc0';
-      g.fillRect(0, 0, 1024, 3);
-      g.fillRect(0, 61, 1024, 3);
-    });
-    const pool = paint(256, 320, (g) => {
-      // 위에서 비스듬히 떨어져 위쪽이 좁고 또렷한 빛
-      g.filter = 'blur(16px)';
-      const l = g.createRadialGradient(128, 104, 8, 128, 150, 150);
-      l.addColorStop(0, 'rgba(255,253,246,.95)');
-      l.addColorStop(0.45, 'rgba(255,252,243,.5)');
-      l.addColorStop(1, 'rgba(255,251,240,0)');
-      g.fillStyle = l;
-      g.beginPath();
-      g.moveTo(128, 18);
-      g.bezierCurveTo(196, 30, 226, 150, 222, 284);
-      g.lineTo(34, 284);
-      g.bezierCurveTo(30, 150, 60, 30, 128, 18);
-      g.fill();
-    });
-    // 벽: 천장 가까이는 밝고 모서리와 바닥 쪽은 조금 어둡다
-    const wall = paint(512, 256, (g) => {
-      const v = g.createLinearGradient(0, 0, 0, 256);
-      v.addColorStop(0, '#d9dbdd');
-      v.addColorStop(0.03, '#f8f9f9');
-      v.addColorStop(0.2, '#ebebeb');
-      v.addColorStop(0.5, '#e6e6e5');
-      v.addColorStop(1, '#d2d2d1');
-      g.fillStyle = v;
-      g.fillRect(0, 0, 512, 256);
-      for (const [a, b] of [[0, 70], [512, 442]] as const) {
-        const s = g.createLinearGradient(a, 0, b, 0);
-        s.addColorStop(0, 'rgba(92,96,104,.24)');
-        s.addColorStop(0.3, 'rgba(92,96,104,.09)');
-        s.addColorStop(1, 'rgba(92,96,104,0)');
-        g.fillStyle = s;
-        g.fillRect(0, 0, 512, 256);
-      }
-    });
-    const soft = paint(256, 256, (g) => {
-      g.filter = 'blur(12px)';
-      g.fillStyle = 'rgba(28,30,36,.6)';
-      g.fillRect(36, 36, 184, 184);
-    });
-    const round = paint(128, 128, (g) => {
-      const l = g.createRadialGradient(64, 64, 6, 64, 64, 64);
-      l.addColorStop(0, 'rgba(24,26,32,.62)');
-      l.addColorStop(0.55, 'rgba(24,26,32,.34)');
-      l.addColorStop(1, 'rgba(24,26,32,0)');
-      g.fillStyle = l;
-      g.fillRect(0, 0, 128, 128);
-    });
-    this.tex = { floor, panel, beamSide, beamUnder, pool, wall, soft, round };
-    this.wood = FRAMES.map((f) => new THREE.MeshStandardMaterial({ color: f.color, roughness: f.rough, metalness: f.metal }));
-    // 결이 있는 돌: 잔 알갱이와 가는 흰 줄
-    const grain = paint(1024, 512, (g) => {
-      const r = rng(5);
-      g.fillStyle = '#dedede';
-      g.fillRect(0, 0, 1024, 512);
-      for (let k = 0; k < 16000; k++) {
-        const c = r() > 0.5 ? 255 : 90;
-        g.fillStyle = `rgba(${c},${c},${c},${r() * 0.16})`;
-        g.fillRect(r() * 1024, r() * 512, 1 + r() * 2.5, 1 + r() * 2);
-      }
-      for (let k = 0; k < 26; k++) {
-        g.strokeStyle = `rgba(255,255,255,${0.25 + r() * 0.5})`;
-        g.lineWidth = 0.6 + r() * 1.8;
-        let [x, y] = [r() * 1024, 60 + r() * 392];
-        g.beginPath();
-        g.moveTo(x, y);
-        for (let n = 0; n < 9; n++) g.lineTo((x += 14 + r() * 42), (y += 40 * (r() - 0.5)));
-        g.stroke();
-      }
-    });
-    this.keep.push(grain);
-    this.stone = ['#b3a596', '#77797c', '#4a4c50', '#97999c'].map((color) => new THREE.MeshStandardMaterial({ color, roughness: 1, vertexColors: true, map: grain, bumpMap: grain, bumpScale: 1.2, envMapIntensity: 0.7 }));
-    this.keep.push(env, ...Object.values(this.tex), this.mat, ...this.wood, ...this.stone);
-
+  /** @param arrive 문 앞에서 시작한다. ready() 를 기다린 뒤 open() 을 부르면 문이 열린다 */
+  constructor(private el: HTMLCanvasElement, private still: boolean, private arrive = false) {
+    this.stage = new Stage(el);
+    this.baker = new Baker(this.stage.renderer);
+    this.matter = makeMatter(this.stage.renderer);
+    this.walker = new Walker(still);
     this.ro = new ResizeObserver(() => this.resize());
     this.ro.observe(el);
+    this.resize();
     this.input();
   }
+  private get here() {
+    return this.built.get(this.room);
+  }
+  private get frames(): Frame[] {
+    return this.here?.hall.frames ?? [];
+  }
+  private key = (i: number) => `${this.rooms[i]?.label ?? ''}|${i + 1 < this.rooms.length}|${this.rooms[i]?.pieces.map((p) => `${p.id}${p.fav ? '*' : ''}`).join() ?? ''}`;
 
   /** @param at 이 기억이 걸린 방에서 그 앞에 선다 */
   setRooms(rooms: Room[], at?: string) {
@@ -268,339 +105,398 @@ export class Gallery {
     this.rooms = rooms;
     let i = at ? rooms.findIndex((r) => r.pieces.some((p) => p.id === at)) : -1;
     if (i < 0) i = Math.max(0, rooms.findIndex((r) => r.label === before));
-    const same = this.key(i) === this.built;
-    if (!same) this.build(i);
-    this.room = i;
+    const same = this.here?.key === this.key(i) && this.room === i;
+    if (!same) {
+      this.raze();
+      this.settle(i);
+    } else for (const [k, b] of this.built) if (b.key !== this.key(k)) this.demolish(k);
     const f = at ? this.frames.findIndex((x) => x.piece.id === at) : -1;
-    if (f >= 0) this.look(f);
-    else if (!same) this.enter();
-    if (!same) Object.assign(this.pos, this.goal);
+    if (this.arrive && !this.still && !same) {
+      this.arrive = false;
+      this.wait();
+    } else if (f >= 0) {
+      if (!same) this.jump(f);
+      else if (this.focus !== f) this.look(f);
+    } else if (!same) this.enter(true);
     this.wake();
   }
-  private key = (i: number) => `${this.rooms[i]?.label ?? ''}|${this.rooms[i]?.pieces.map((p) => p.id).join() ?? ''}`;
 
-  // ---------- 방 짓기 ----------
-  private build(i: number) {
-    this.clear();
-    this.built = this.key(i);
+  // ---------- 방 짓고 헐기 ----------
+  private build(i: number, x: number, z: number): Built {
+    const old = this.built.get(i);
+    if (old?.key === this.key(i)) return old;
+    if (old) this.demolish(i);
     const pieces = this.rooms[i]?.pieces ?? [];
-    const p = (this.plan = hang(pieces.map((x) => x.ratio)));
-    const [W, D] = [p.width, p.depth];
-    const own = <T extends { dispose(): void }>(x: T) => (this.trash.push(x), x);
-    // 바닥에 비칠 것(solid)과 비치지 않아도 되는 그림자(only)
-    const solid = new THREE.Group();
-    const only = new THREE.Group();
-
-    const wallMat = own(new THREE.MeshBasicMaterial({ map: this.tex.wall }));
-    const wall = (w: number, x: number, z: number, turn: number) => {
-      const g = new THREE.Group();
-      const m = new THREE.Mesh(own(new THREE.PlaneGeometry(w, CEILING)), wallMat);
-      m.position.y = CEILING / 2;
-      const seam = new THREE.Mesh(own(new THREE.PlaneGeometry(w, 0.035)), own(new THREE.MeshBasicMaterial({ color: '#8d8f93' })));
-      seam.position.set(0, 0.0175, 0.002);
-      g.add(m, seam);
-      g.position.set(x, 0, z);
-      g.rotation.y = turn;
-      solid.add(g);
-      return g;
-    };
-    const walls: Record<Wall, THREE.Group> = { left: wall(D, -W / 2, 0, Math.PI / 2), back: wall(W, 0, -D / 2, 0), right: wall(D, W / 2, 0, -Math.PI / 2) };
-    wall(W, 0, D / 2, Math.PI);
-
-    this.ceiling(W, D, solid, own);
-    this.tracks(W, D, walls, solid, only, own);
-
-    const seed = rng(pieces.length * 7 + 3);
-    p.spots.forEach((s, k) => {
-      const g = this.frame(s.w, s.h, Math.floor(seed() * FRAMES.length), own);
-      g.box.position.set(s.u, s.y, 0);
-      walls[s.wall].add(g.box);
-      const shade = new THREE.Mesh(own(new THREE.PlaneGeometry(s.w * 1.32 + 0.22, s.h * 1.32 + 0.22)), own(new THREE.MeshBasicMaterial({ map: this.tex.soft, transparent: true, depthWrite: false })));
-      const holder = new THREE.Group();
-      holder.position.copy(walls[s.wall].position);
-      holder.rotation.copy(walls[s.wall].rotation);
-      shade.position.set(s.u, s.y - 0.055, 0.004);
-      holder.add(shade);
-      only.add(holder);
-      walls[s.wall].updateMatrixWorld(true);
-      const out = new THREE.Vector3(0, 0, 1).applyQuaternion(walls[s.wall].quaternion);
-      this.frames.push({ piece: pieces[k]!, w: s.w, h: s.h, at: g.box.getWorldPosition(new THREE.Vector3()), out, print: g.print, state: 'none' });
-    });
-    this.stones(W, D, solid, only, own);
-
-    // 윤이 나는 바닥: 방을 거꾸로 한 벌 더 두고 반쯤 비치는 대리석을 덮는다
-    const under = solid.clone();
-    under.scale.y = -1;
-    const ground = new THREE.Mesh(own(new THREE.PlaneGeometry(W, D)), own(this.floor(W, D)));
-    ground.rotation.x = -Math.PI / 2;
-    ground.renderOrder = 1;
-    only.traverse((o) => (o.renderOrder ||= 2));
-    this.hall.add(under, solid, ground, only);
-    this.frames.forEach((f) => void this.fill(f, false));
+    const plan = hang(pieces.map((p) => ({ ratio: p.ratio, px: p.px, fav: p.fav })), i + 1 < this.rooms.length);
+    const hall = new Hall(this.baker, this.matter, plan, pieces, this.coarse ? 64 : 104);
+    hall.group.position.set(x, 0, z);
+    this.stage.world.add(hall.group);
+    const b: Built = { hall, plan, key: this.key(i), x, z, probe: null, settled: false };
+    this.built.set(i, b);
+    hall.frames.forEach((f) => void this.fill(b, f, false));
+    return b;
+  }
+  /** 지금 있는 방으로 삼고, 문을 단다 */
+  private settle(i: number) {
+    const b = this.build(i, 0, 0);
+    this.room = i;
+    this.hinge(i, b.x, b.z + b.plan.depth / 2);
+    if (b.plan.exit !== null) this.hinge(i + 1, b.x + b.plan.exit, b.z - b.plan.depth / 2 - DOOR.thick);
+    this.photograph(b);
+  }
+  private hinge(k: number, x: number, z: number): Gate {
+    const old = this.gates.get(k);
+    if (old && Math.hypot(old.x - x, old.z - z) < 0.01) return old;
+    if (old) this.unhinge(k);
+    const bin = new Bin();
+    const door = new Door(bin, this.matter);
+    door.group.position.set(x, 0, z);
+    this.stage.world.add(door.group);
+    const g: Gate = { door, bin, x, z, l: new Spring(0, 1.7), r: new Spring(0, 1.85), want: 0 };
+    this.gates.set(k, g);
+    return g;
+  }
+  private unhinge(k: number) {
+    const g = this.gates.get(k);
+    g?.door.group.removeFromParent();
+    g?.bin.empty();
+    this.gates.delete(k);
+  }
+  private demolish(i: number) {
+    const b = this.built.get(i);
+    if (!b) return;
+    this.built.delete(i);
+    b.probe?.dispose();
+    b.hall.dispose();
+  }
+  private raze() {
+    this.focus = -1;
+    this.diving = false;
+    this.trip = null;
+    this.endIntro();
+    for (const i of [...this.built.keys()]) this.demolish(i);
+    for (const k of [...this.gates.keys()]) this.unhinge(k);
+  }
+  /** 방 가운데에서 사방을 찍어 유리와 금속에 비치게 한다 */
+  private photograph(b: Built) {
+    const shown = [...this.built.values()].map((x) => [x, x.hall.group.visible] as const);
+    for (const [x] of shown) x.hall.group.visible = x === b;
+    b.probe?.dispose();
+    b.probe = this.stage.capture(b.hall.eye.clone().add(b.hall.group.position));
+    for (const [x, v] of shown) x.hall.group.visible = v;
+    b.hall.light(b.probe.env, b.probe.cube);
+    if (b === this.here && !this.intro) for (const g of this.gates.values()) g.door.light(b.probe.env);
   }
 
-  private frame(w: number, h: number, style: number, own: <T extends { dispose(): void }>(x: T) => T) {
-    const s = FRAMES[style]!;
-    const box = new THREE.Group();
-    // 작은 액자는 테두리와 여백도 얇다
-    const k = clamp(h / 0.9, 0.55, 1.1);
-    const mat = 0.055 * k;
-    const edge = s.width * k;
-    const [iw, ih] = [w / 2 + mat, h / 2 + mat];
-    const shape = new THREE.Shape([[-iw - edge, -ih - edge], [iw + edge, -ih - edge], [iw + edge, ih + edge], [-iw - edge, ih + edge]].map(([x, y]) => new THREE.Vector2(x, y)));
-    shape.holes.push(new THREE.Path([[-iw, -ih], [-iw, ih], [iw, ih], [iw, -ih]].map(([x, y]) => new THREE.Vector2(x, y))));
-    const bevel = edge * 0.22;
-    const rim = new THREE.Mesh(own(new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: true, bevelThickness: 0.009, bevelSize: bevel, bevelOffset: -bevel, bevelSegments: 2, curveSegments: 1 })), this.wood[style]!);
-    rim.position.z = 0.01;
-    const board = new THREE.Mesh(own(new THREE.PlaneGeometry(iw * 2, ih * 2)), this.mat);
-    board.position.z = 0.02;
-    const print = new THREE.Mesh(own(new THREE.PlaneGeometry(w, h)), own(new THREE.MeshBasicMaterial({ color: BLANK })));
-    print.position.z = 0.023;
-    box.add(rim, board, print);
-    return { box, print };
+  // ---------- 문 앞에서 시작하기 ----------
+  private wait() {
+    const g = this.gates.get(this.room)!;
+    const foyer = new Foyer(this.baker, this.matter);
+    foyer.group.position.add(g.door.group.position);
+    this.stage.world.add(foyer.group);
+    const b = this.here!;
+    b.hall.group.visible = false;
+    const probe = this.stage.capture(new THREE.Vector3(g.x + 0.4, 1.6, g.z + 3.4));
+    b.hall.group.visible = true;
+    g.door.light(probe.env, 1);
+    g.door.wash(foyer.lamps);
+    g.door.gap(1);
+    const s = stand(this.stage.camera.aspect);
+    this.walker.place({ x: g.x, z: g.z + s.z, yaw: 0, y: s.y });
+    this.stage.shift = s.shift;
+    this.stage.aim();
+    this.stage.exposure = GLARE;
+    foyer.leak(0, 0, DAY, g.door.group.position);
+    this.intro = { gate: g, foyer, probe, t: -1, far: s.z, shift: s.shift, inside: () => {}, went: false };
+    this.onFocus(null, this.room);
   }
-
-  /** 빛나는 판과 그 사이를 받치는 보. 판은 보보다 안쪽에 들어가 있어 걸을 때 깊이가 보인다 */
-  private ceiling(W: number, D: number, solid: THREE.Group, own: <T extends { dispose(): void }>(x: T) => T) {
-    const beam = 0.15;
-    const drop = 0.17;
-    // 판이 벽에서 어중간하게 잘리지 않게 방 크기를 고르게 나눈다
-    const [nx, nz] = [Math.max(2, Math.round(W / 2.2)), Math.max(2, Math.round(D / 2.2))];
-    const [sx, sz] = [W / nx, D / nz];
-    const top = new THREE.Group();
-    const at = new THREE.Object3D();
-    const r = rng(23);
-    const panels = new THREE.InstancedMesh(own(new THREE.PlaneGeometry(1, 1)), own(new THREE.MeshBasicMaterial({ map: this.tex.panel })), nx * nz);
-    for (let i = 0; i < nx * nz; i++) {
-      at.position.set(((i % nx) + 0.5) * sx - W / 2, 0, (Math.floor(i / nx) + 0.5) * sz - D / 2);
-      at.rotation.set(Math.PI / 2, 0, r() > 0.5 ? Math.PI : 0);
-      at.scale.set(sx, sz, 1);
-      at.updateMatrix();
-      panels.setMatrixAt(i, at.matrix);
-      // 실제 조명판처럼 밝기와 색온도가 조금씩 다르다
-      const v = 0.965 + r() * 0.035;
-      const warm = r() * 0.02;
-      panels.setColorAt(i, new THREE.Color(v, v - warm * 0.3, v - warm).convertSRGBToLinear());
+  /** 문을 열었을 때 보일 사진이 걸릴 때까지. 오래 걸리면 기다리지 않는다 */
+  async ready(most = 2600) {
+    const end = performance.now() + most;
+    while (this.loading > 0 && performance.now() < end && !this.dead) await new Promise((ok) => setTimeout(ok, 40));
+    if (this.dead) return;
+    if (this.here) this.photograph(this.here);
+    this.stage.tune();
+    this.stage.render();
+  }
+  /** 문을 열고 걸어 들어간다. 문을 지나면 끝난다 */
+  open(): Promise<void> {
+    const it = this.intro;
+    if (!it) return Promise.resolve();
+    it.t = 0;
+    this.wake();
+    return new Promise((ok) => (it.inside = ok));
+  }
+  private tell(dt: number) {
+    const it = this.intro;
+    if (!it || it.t < 0) return;
+    const g = it.gate;
+    it.t += dt;
+    // 빗장이 풀리며 문이 살짝 튀고, 무거운 문이 천천히 열린다
+    if (it.t > 0.12) g.want = 0.012;
+    if (it.t > 0.5) g.want = OPEN;
+    if (it.t > 1.15 && !it.went) {
+      it.went = true;
+      this.enter(false, [{ x: g.x, z: g.z + 0.2 }, { x: g.x, z: g.z - 1.1 }], 1.75);
     }
-    const side = own(new THREE.MeshBasicMaterial({ map: this.tex.beamSide }));
-    const under = own(new THREE.MeshBasicMaterial({ map: this.tex.beamUnder }));
-    const bars = new THREE.InstancedMesh(own(new THREE.BoxGeometry(1, drop, beam)), [side, side, under, under, side, side], nx + nz + 2);
-    let k = 0;
-    const bar = (x: number, z: number, long: number, turned: boolean) => {
-      // 엇갈리는 곳이 깜박이지 않게 한쪽 보를 조금 올린다
-      at.position.set(x, -drop / 2 + (turned ? 0.012 : 0), z);
-      at.rotation.set(0, turned ? Math.PI / 2 : 0, 0);
-      at.scale.set(long, 1, 1);
-      at.updateMatrix();
-      bars.setMatrixAt(k++, at.matrix);
-    };
-    for (let i = 0; i <= nx; i++) bar(i * sx - W / 2, 0, D, true);
-    for (let i = 0; i <= nz; i++) bar(0, i * sz - D / 2, W, false);
-    top.add(panels, bars);
-    top.position.y = CEILING - 0.015;
-    solid.add(top);
-  }
-
-  /** 벽 앞의 검은 레일과 사진을 비추는 조명, 벽에 떨어진 빛 */
-  private tracks(W: number, D: number, walls: Record<Wall, THREE.Group>, solid: THREE.Group, only: THREE.Group, own: <T extends { dispose(): void }>(x: T) => T) {
-    const black = own(new THREE.MeshStandardMaterial({ color: '#1b1c1e', roughness: 0.42, metalness: 0.3 }));
-    const lens = own(new THREE.MeshBasicMaterial({ color: '#fffaf0' }));
-    const glow = own(new THREE.MeshBasicMaterial({ map: this.tex.pool, transparent: true, depthWrite: false }));
-    const can = own(new THREE.CylinderGeometry(0.048, 0.055, 0.17, 20));
-    const eye = own(new THREE.CircleGeometry(0.043, 20));
-    const stem = own(new THREE.CylinderGeometry(0.009, 0.009, 0.11, 8));
-    const wire = own(new THREE.CylinderGeometry(0.004, 0.004, 0.2, 6));
-    const pool = own(new THREE.PlaneGeometry(2.3, 2.9));
-    const y = CEILING - 0.36;
-    const out = 1.15;
-    for (const w of ['left', 'back', 'right'] as const) {
-      const us = this.plan.spots.filter((s) => s.wall === w).map((s) => s.u);
-      if (!us.length) continue;
-      const [from, to] = [Math.min(...us) - 0.5, Math.max(...us) + 0.5];
-      const k = Math.max(2, Math.round((to - from) / 1.25));
-      const g = new THREE.Group();
-      const lit = new THREE.Group();
-      for (const x of [g, lit]) x.position.copy(walls[w].position), x.rotation.copy(walls[w].rotation);
-      const span = Math.min(to - from + 0.6, (w === 'back' ? W : D) - 0.3);
-      const rail = new THREE.Mesh(own(new THREE.BoxGeometry(span, 0.034, 0.036)), black);
-      rail.position.set((from + to) / 2, y, out);
-      g.add(rail);
-      for (const e of [-1, 0, 1]) {
-        const c = new THREE.Mesh(wire, black);
-        c.position.set((from + to) / 2 + e * (span / 2 - 0.15), y + 0.1, out);
-        g.add(c);
-      }
-      for (let i = 0; i < k; i++) {
-        const u = from + ((i + 0.5) * (to - from)) / k;
-        const s = new THREE.Mesh(stem, black);
-        s.position.set(u, y - 0.06, out);
-        const head = new THREE.Group();
-        const body = new THREE.Mesh(can, black);
-        const light = new THREE.Mesh(eye, lens);
-        light.rotation.x = Math.PI / 2;
-        light.position.y = -0.0855;
-        head.add(body, light);
-        head.position.set(u, y - 0.15, out - 0.02);
-        // 사진 가운데를 향해 기울인다
-        head.rotation.x = Math.atan2(out, y - EYE);
-        g.add(s, head);
-        const p = new THREE.Mesh(pool, glow);
-        // 벽의 빛은 액자 그림자보다 먼저 그린다
-        p.renderOrder = 1;
-        p.position.set(u, 1.86, 0.003);
-        lit.add(p);
-      }
-      solid.add(g);
-      only.add(lit);
+    const gone = clamp(1 - (this.walker.z - g.z) / it.far, 0, 1);
+    const k = 1 - smoothstep(0, 0.62, gone);
+    this.stage.shift = { x: it.shift.x * k, y: it.shift.y * k };
+    this.stage.aim();
+    // 밝은 방으로 들어서며 눈이 빛에 익숙해진다
+    this.stage.exposure = 1 + (GLARE - 1) * (1 - smoothstep(0.55, 1.05, gone));
+    const wide = clamp(g.l.value / OPEN, 0, 1);
+    g.door.light(it.probe.env, 1 + 0.5 * wide);
+    g.door.gap(1 - smoothstep(0, 0.15, wide));
+    it.foyer.leak(g.l.value, g.r.value, DAY, g.door.group.position);
+    if (this.walker.z < g.z - 0.35) {
+      it.inside();
+      it.inside = () => {};
+      // 문짝이 등 뒤로 간 다음에 바꿔야 밝기가 튀는 것이 보이지 않는다
+      const done = this.there;
+      if ((done || this.walker.z < g.z - 1) && this.here?.probe) g.door.light(this.here.probe.env);
+      if (done || this.walker.z < g.z - 1.15) g.want = 0;
+      if (g.want === 0 && Math.abs(g.l.value) < 0.004) this.endIntro();
     }
   }
-
-  /** 앉아 쉬는 조약돌 모양 의자 */
-  private stones(W: number, D: number, solid: THREE.Group, only: THREE.Group, own: <T extends { dispose(): void }>(x: T) => T) {
-    const spots = [[-0.12, 0.02, 0.54, 0], [-0.03, -0.17, 0.23, 1], [0.13, -0.07, 0.42, 3], [0.17, -0.24, 0.36, 2], [0.29, -0.17, 0.23, 1]] as const;
-    spots.forEach(([x, z, r, m], i) => {
-      const geo = own(new THREE.SphereGeometry(1, 56, 36));
-      const a = geo.getAttribute('position') as THREE.BufferAttribute;
-      const tint = new Float32Array(a.count * 3);
-      const v = new THREE.Vector3();
-      for (let k = 0; k < a.count; k++) {
-        v.fromBufferAttribute(a, k);
-        const bump = 1 + 0.07 * Math.sin(v.x * 2.1 + i * 2) * Math.cos(v.z * 1.7 + i) + 0.03 * Math.sin(v.y * 3 + v.x * 2.4 + i);
-        // 바닥에 닿는 쪽은 어둡다
-        tint.fill((0.4 + 0.6 * clamp((v.y + 0.95) / 1.25, 0, 1)), k * 3, k * 3 + 3);
-        a.setXYZ(k, v.x * bump, v.y * bump * (v.y < 0 ? 0.34 : 0.56), v.z * bump * 0.82);
-      }
-      geo.setAttribute('color', new THREE.BufferAttribute(tint, 3));
-      geo.computeVertexNormals();
-      const s = new THREE.Mesh(geo, this.stone[m]!);
-      s.scale.setScalar(r);
-      s.position.set(x * W, r * 0.33, z * D);
-      s.rotation.y = i * 1.3;
-      solid.add(s);
-      const shade = new THREE.Mesh(own(new THREE.PlaneGeometry(r * 2.9, r * 2.4)), own(new THREE.MeshBasicMaterial({ map: this.tex.round, transparent: true, depthWrite: false })));
-      shade.rotation.x = -Math.PI / 2;
-      shade.position.set(x * W, 0.004, z * D);
-      only.add(shade);
-    });
+  /** 갈 곳에 거의 닿았는가. 고개를 마저 돌리는 동안은 기다리지 않는다 */
+  private get there() {
+    return this.walker.left < 0.08;
   }
-
-  private floor(W: number, D: number) {
-    return new THREE.ShaderMaterial({
-      transparent: true,
-      uniforms: { map: { value: this.tex.floor }, room: { value: new THREE.Vector2(W / 2, D / 2) } },
-      vertexShader: 'varying vec3 p; void main() { p = (modelMatrix * vec4(position, 1.)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.); }',
-      fragmentShader: `uniform sampler2D map; uniform vec2 room; varying vec3 p;
-        void main() {
-          vec3 c = texture2D(map, p.xz / 2.4).rgb;
-          vec2 e = room - abs(p.xz);
-          c *= 1. - .2 * exp(-min(e.x, e.y) * 2.6);
-          // 비스듬히 볼수록 많이 비친다
-          float f = pow(1. - abs(normalize(cameraPosition - p).y), 3.);
-          gl_FragColor = vec4(c, mix(.9, .5, f));
-          #include <colorspace_fragment>
-        }`,
-    });
+  /** 문을 지나 멈춰 설 때까지. 그 뒤에는 문이 닫히는 중이어도 움직일 수 있다 */
+  private get arriving() {
+    return this.intro !== null && !(this.intro.went && this.there);
+  }
+  private endIntro() {
+    const it = this.intro;
+    if (!it) return;
+    this.intro = null;
+    this.lift.snap(0);
+    it.inside();
+    it.foyer.dispose();
+    it.probe.dispose();
+    this.stage.shift = { x: 0, y: 0 };
+    this.stage.exposure = 1;
+    this.stage.aim();
+    for (const g of this.gates.values()) {
+      if (this.here?.probe) g.door.light(this.here.probe.env);
+      g.door.wash(null);
+      g.door.gap(0);
+    }
   }
 
   // ---------- 움직임 ----------
   private get lens() {
-    return Math.tan((this.camera.fov * Math.PI) / 360);
+    return Math.tan((this.stage.camera.fov * Math.PI) / 360);
   }
-  /** 들어선 자리: 앞쪽 오른편에서 방 전체를 비스듬히 본다 */
-  private enter() {
-    this.focus = -1;
-    const { width: W, depth: D } = this.plan;
-    const wide = this.camera.aspect > 1;
-    const x = wide ? W * 0.24 : 0;
-    const z = D / 2 - MARGIN;
-    this.goal = { x, y: EYE, z, yaw: Math.atan2(x + (wide ? W * 0.07 : 0), z + D / 2), pitch: -0.015 };
+  private boxes(b: Built) {
+    return b.plan.boxes.map((o) => ({ ...o, x: o.x + b.x, z: o.z + b.z }));
+  }
+  /** 방 안에서 a 에서 b 까지 가는 길(월드 좌표) */
+  private way(b: Built, from: Point, to: Point): Point[] {
+    const off = (p: Point, s: 1 | -1) => ({ x: p.x + s * b.x, z: p.z + s * b.z });
+    return route(off(from, -1), off(to, -1), b.plan.boxes, b.plan).map((p) => off(p, 1));
+  }
+  private keep = (p: Point): Point => {
+    const b = this.here;
+    if (!b) return p;
+    // 이미 벽 가까이 선 자리에서는 더 다가가지만 못하게 한다. 끌어당기면 멈춘 뒤에 화면이 튄다
+    const w = Math.max(b.plan.width / 2 - MARGIN, Math.abs(this.walker.x - b.x));
+    const d = Math.max(b.plan.depth / 2 - MARGIN, Math.abs(this.walker.z - b.z));
+    const q = pushOut({ x: clamp(p.x - b.x, -w, w), z: clamp(p.z - b.z, -d, d) }, b.plan.boxes);
+    return { x: q.x + b.x, z: q.z + b.z };
+  };
+  /** 들어와서 방을 둘러보는 자리. back 이면 안쪽 문으로 들어왔을 때 */
+  private view(b: Built, back = false) {
+    const p = vantage(b.plan, Math.atan(this.lens * this.stage.camera.aspect), back);
+    return { x: b.x + p.x, z: b.z + p.z, yaw: p.yaw, y: EYE, pitch: 0.012 };
+  }
+  private enter(now: boolean, first: Point[] = [], pace?: number) {
+    const b = this.here;
+    if (!b) return;
+    this.unfocus(false);
+    const v = this.view(b);
     this.onFocus(null, this.room);
+    // 문에서 몇 걸음 들어선다
+    if (now) this.walker.place({ ...v, x: b.x + (v.x - b.x) * 0.72, z: v.z + 0.3, yaw: v.yaw * 0.72 });
+    const from = first.at(-1) ?? this.walker;
+    this.walker.go({ points: [...first, ...this.way(b, from, v)], look: { x: v.x - Math.sin(v.yaw) * 6, y: EYE, z: v.z - Math.cos(v.yaw) * 6 }, yaw: v.yaw, pitch: v.pitch, y: v.y, pace: pace ?? (now ? 0.85 : undefined) });
   }
-  private look(i: number) {
-    const f = this.frames[i];
-    if (!f) return;
-    this.diving = false;
+  /** 이 사진을 바라보고 설 자리 */
+  private before(b: Built, f: Frame) {
+    const { w, h, edge } = f.spot;
+    const at = f.at.clone().add(b.hall.group.position);
+    const flat = new THREE.Vector3(f.out.x, 0, f.out.z).normalize();
+    const best = clamp(Math.max((h / 2 + edge + 0.16) / this.lens / 0.86, (w / 2 + edge + 0.16) / this.lens / this.stage.camera.aspect / 0.92), 0.75, 6);
+    let d = best;
+    // 가구가 있거나 방이 좁으면 설 수 있는 데까지 다가선다
+    for (; d > 0.72; d -= 0.06) {
+      const p = { x: at.x + flat.x * d, z: at.z + flat.z * d };
+      const q = this.keepIn(b, p);
+      if (Math.hypot(q.x - p.x, q.z - p.z) < 0.01 && !this.boxes(b).some((o) => crosses({ x: at.x + flat.x * 0.3, z: at.z + flat.z * 0.3 }, p, o, 0))) break;
+    }
+    const y = clamp(EYE + (at.y - EYE) * 0.7, 0.95, 2.1);
+    return { x: at.x + flat.x * d, z: at.z + flat.z * d, y, yaw: Math.atan2(flat.x, flat.z), pitch: Math.atan2(at.y - y, d), at };
+  }
+  private keepIn(b: Built, p: Point): Point {
+    const [w, d] = [b.plan.width / 2 - BODY - 0.1, b.plan.depth / 2 - BODY - 0.1];
+    const q = pushOut({ x: clamp(p.x - b.x, -w, w), z: clamp(p.z - b.z, -d, d) }, b.plan.boxes);
+    return { x: q.x + b.x, z: q.z + b.z };
+  }
+  /** 걷지 않고 바로 그 앞에 선다 */
+  private jump(i: number) {
+    const b = this.here!;
+    const s = this.before(b, b.hall.frames[i]!);
+    this.walker.place(s);
+    this.lift.snap(this.stage.camera.aspect < 1 ? LIFT : 0);
     this.focus = i;
-    const d = clamp(Math.max((f.h + 0.34) / 2 / this.lens / 0.8, (f.w + 0.34) / 2 / this.lens / this.camera.aspect / 0.9), 0.8, 5);
-    const at = this.inside(f.at.x + f.out.x * d, f.at.z + f.out.z * d);
-    this.goal = { ...at, y: f.at.y, yaw: Math.atan2(f.out.x, f.out.z), pitch: 0 };
+    this.onFocus(b.hall.frames[i]!.piece.id, this.room);
+  }
+  private look(i: number, dive = false) {
+    const b = this.here;
+    const f = b?.hall.frames[i];
+    if (!b || !f) return;
+    this.trip = null;
+    this.diving = dive;
+    this.focus = i;
+    const s = this.before(b, f);
+    const points = this.way(b, this.walker, s);
+    if (dive) {
+      // 액자 바로 앞까지 다가가 사진이 화면을 채우게 한다
+      const d = Math.max(0.09, Math.min(f.spot.h / 2 / this.lens, f.spot.w / 2 / this.lens / this.stage.camera.aspect) * 0.97);
+      const end = s.at.clone().addScaledVector(f.out, d);
+      points.push({ x: end.x, z: end.z });
+      this.walker.go({ points, look: s.at, yaw: s.yaw, pitch: -Math.asin(clamp(f.out.y, -1, 1)), y: end.y });
+    } else this.walker.go({ points, look: s.at, yaw: s.yaw, pitch: s.pitch, y: s.y });
     this.onFocus(f.piece.id, this.room);
     this.wake();
   }
-  /** 액자를 지나 사진 속으로 들어간다 */
-  private dive(i: number) {
-    this.look(i);
-    const f = this.frames[i];
-    if (!f) return;
-    const d = Math.max(0.12, Math.min(f.h / 2 / this.lens, f.w / 2 / this.lens / this.camera.aspect) * 0.98);
-    Object.assign(this.goal, { x: f.at.x + f.out.x * d, z: f.at.z + f.out.z * d });
-    this.diving = true;
-  }
   enterFocused() {
-    if (this.focus >= 0) this.dive(this.focus);
+    if (this.focus >= 0) this.look(this.focus, true);
   }
-  private inside(x: number, z: number) {
-    return { x: clamp(x, -this.plan.width / 2 + MARGIN, this.plan.width / 2 - MARGIN), z: clamp(z, -this.plan.depth / 2 + MARGIN, this.plan.depth / 2 - MARGIN) };
-  }
-  private unfocus() {
-    if (this.diving && this.focus >= 0) {
+  private unfocus(tell = true) {
+    if (this.diving) {
       // 들어가다 말면 벽에 붙은 채 남지 않게 방 안쪽으로 물러난다
-      this.diving = false;
-      Object.assign(this.goal, this.inside(this.goal.x, this.goal.z));
+      const p = this.here ? this.keepIn(this.here, this.walker) : this.walker;
+      this.walker.place({ ...p, yaw: this.walker.heading, pitch: 0, y: EYE });
     }
+    this.diving = false;
     if (this.focus < 0) return;
     this.focus = -1;
-    this.goal.y = EYE;
-    this.onFocus(null, this.room);
+    if (tell) this.onFocus(null, this.room);
+  }
+  /** 손으로 움직이기 시작하면 정해 둔 길에서 벗어난다. 문을 지나는 동안은 끝까지 걷는다 */
+  private take(): boolean {
+    if (this.arriving || this.trip) return false;
+    this.unfocus();
+    this.wake();
+    return true;
   }
   private walk(m: number) {
-    this.unfocus();
-    Object.assign(this.goal, this.inside(this.goal.x - Math.sin(this.goal.yaw) * m, this.goal.z - Math.cos(this.goal.yaw) * m));
-    this.wake();
+    if (this.take()) this.walker.nudge(m);
   }
   private turn(yaw: number, pitch: number) {
-    this.unfocus();
-    this.goal.yaw += yaw;
-    this.goal.pitch = clamp(this.goal.pitch + pitch, -0.6, 0.6);
-    this.wake();
+    if (this.take()) this.walker.gaze(yaw, pitch);
   }
   step(dir: 1 | -1) {
+    if (this.arriving) return;
     const i = this.focus < 0 ? (dir > 0 ? 0 : this.frames.length - 1) : this.focus + dir;
     if (this.frames[i]) return this.look(i);
     if (this.rooms[this.room + dir]) this.goRoom(this.room + dir, dir > 0 ? 0 : -1);
   }
   /** 1보다 크면 앞으로, 작으면 뒤로 걷는다 */
   zoom(k: number) {
-    this.walk(k > 1 ? 0.9 : -0.9);
+    this.walk(k > 1 ? 1 : -1);
   }
   back() {
-    this.enter();
+    if (this.arriving) return;
+    this.enter(false);
     this.wake();
   }
   /** @param at 들어가자마자 볼 사진. -1 은 마지막 */
   goRoom(i: number, at?: number) {
-    if (!this.rooms[i]) return;
+    if (!this.rooms[i] || this.arriving) return;
     if (i === this.room) return this.back();
+    this.endIntro();
+    if (Math.abs(i - this.room) === 1 && !this.still && this.here && !this.trip) return this.pass(i, at);
     const go = () => {
       if (this.dead) return;
-      this.room = i;
-      this.build(i);
-      this.enter();
-      Object.assign(this.pos, this.goal);
-      if (at !== undefined) this.look(at < 0 ? this.frames.length - 1 : at);
+      this.raze();
+      this.settle(i);
+      if (at === undefined) this.enter(true);
+      else this.jump(at < 0 ? this.frames.length - 1 : at);
       this.el.style.opacity = '';
       this.wake();
     };
     clearTimeout(this.swap);
     if (this.still) return go();
     this.el.style.opacity = '0';
-    this.swap = window.setTimeout(go, 240);
+    this.swap = window.setTimeout(go, 260);
+  }
+  /** 옆 방 지어 두기. 문 하나를 사이에 두고 이어 붙인다 */
+  private beside(i: number): Built {
+    const c = this.here!;
+    const next = i > this.room;
+    const have = this.built.get(i);
+    if (have?.key === this.key(i)) return have;
+    // 자리를 정하려면 방의 크기를 먼저 알아야 한다
+    const b = this.build(i, 0, 0);
+    b.x = next ? c.x + c.plan.exit! : c.x - b.plan.exit!;
+    b.z = c.z + (next ? -1 : 1) * (c.plan.depth / 2 + DOOR.thick + b.plan.depth / 2);
+    b.hall.group.position.set(b.x, 0, b.z);
+    this.photograph(b);
+    b.hall.group.visible = false;
+    return b;
+  }
+  /** 문을 열고 옆 방으로 걸어간다 */
+  private pass(i: number, at?: number) {
+    const ahead = i > this.room;
+    const from = this.here!;
+    const to = this.beside(i);
+    const k = Math.max(i, this.room);
+    const g = this.gates.get(k)!;
+    this.unfocus();
+    to.hall.group.visible = true;
+    // 저편에 또 문이 있으면 함께 보인다
+    if (ahead && to.plan.exit !== null) this.hinge(i + 1, to.x + to.plan.exit, to.z - to.plan.depth / 2 - DOOR.thick).door.light(to.probe!.env);
+    if (!ahead) this.hinge(i, to.x, to.z + to.plan.depth / 2).door.light(to.probe!.env);
+    const [near, far] = [g.z + DOOR.thick + 1, g.z - 1];
+    const a = { x: g.x, z: ahead ? near : far };
+    const b = { x: g.x, z: ahead ? far : near };
+    const f = at === undefined ? undefined : to.hall.frames[at < 0 ? to.hall.frames.length - 1 : at];
+    const v = f ? this.before(to, f) : this.view(to, !ahead);
+    const look = f ? this.before(to, f).at : { x: v.x - Math.sin(v.yaw) * 6, y: EYE, z: v.z - Math.cos(v.yaw) * 6 };
+    this.trip = { to: i, gate: k, ahead };
+    this.walker.go({ points: [...this.way(from, this.walker, a), a, b, ...this.way(to, b, v)], look, yaw: v.yaw, pitch: v.pitch, y: v.y, pace: 2.5 });
+    this.next = f ? to.hall.frames.indexOf(f) : -1;
+    this.wake();
+  }
+  private next = -1;
+  private cross() {
+    const t = this.trip;
+    if (!t) return;
+    const g = this.gates.get(t.gate)!;
+    const z = this.walker.z - (g.z + DOOR.thick / 2);
+    const left = t.ahead ? z : -z;
+    if (left < 4.4 && left > 0) g.want = t.ahead ? OPEN : -OPEN;
+    if (left < 0 && this.room !== t.to) {
+      this.room = t.to;
+      this.focus = this.next;
+      this.onFocus(this.frames[this.focus]?.piece.id ?? null, this.room);
+      const b = this.here!;
+      for (const x of this.gates.values()) x.door.light(b.probe!.env);
+    }
+    // 문짝이 도는 자리를 벗어나면 뒤에서 닫힌다. 멈춰 섰으면 어디에 섰든 다 온 것이다
+    const done = this.room === t.to && this.there;
+    if (left < -1.15 || done) g.want = 0;
+    if (done) this.trip = null;
   }
   openFocused() {
     const f = this.frames[this.focus];
     if (f) this.onOpen(f.piece.id);
   }
 
+  // ---------- 입력 ----------
   private input() {
     const o = { signal: this.ctl.signal };
     const pts = new Map<number, { x: number; y: number }>();
@@ -618,7 +514,7 @@ export class Gallery {
     }, o);
     this.el.addEventListener('pointermove', (e) => {
       const p = pts.get(e.pointerId);
-      if (!p) return void (this.el.style.cursor = this.hit(e) >= 0 ? 'pointer' : 'grab');
+      if (!p) return void (this.el.style.cursor = this.hit(e) ? 'pointer' : 'grab');
       const [dx, dy] = [e.clientX - p.x, e.clientY - p.y];
       moved += Math.abs(dx) + Math.abs(dy);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -633,13 +529,15 @@ export class Gallery {
       const had = pts.delete(e.pointerId);
       pinch = gap();
       if (!had || pts.size || moved > 6 || e.type === 'pointercancel') return;
-      const i = this.hit(e);
-      if (i >= 0) return this.dive(i);
+      const h = this.hit(e);
+      if (h?.gate !== undefined) return this.goRoom(h.gate > this.room ? h.gate : h.gate - 1);
+      if (h?.frame !== undefined) return this.look(h.frame, true);
       // 바닥을 누르면 그 자리로 걸어간다
       const at = this.ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
-      this.unfocus();
-      if (at && Math.abs(at.x) < this.plan.width / 2 && Math.abs(at.z) < this.plan.depth / 2) Object.assign(this.goal, this.inside(at.x, at.z));
-      this.wake();
+      const b = this.here;
+      if (!b || !at || !this.take()) return;
+      if (Math.abs(at.x - b.x) > b.plan.width / 2 || Math.abs(at.z - b.z) > b.plan.depth / 2) return;
+      this.walker.go({ points: this.way(b, this.walker, this.keep(at)), yaw: this.walker.heading, pitch: this.walker.tilted * 0.4, y: EYE });
     };
     this.el.addEventListener('pointerup', up, o);
     this.el.addEventListener('pointercancel', up, o);
@@ -647,128 +545,222 @@ export class Gallery {
       e.preventDefault();
       this.walk(clamp(-e.deltaY * (e.deltaMode ? 0.12 : 0.0045), -0.9, 0.9));
     }, { ...o, passive: false });
+    const hold: Record<string, ['go' | 'turn', 1 | -1]> = { ArrowUp: ['go', 1], KeyW: ['go', 1], ArrowDown: ['go', -1], KeyS: ['go', -1], KeyA: ['turn', 1], KeyQ: ['turn', 1], KeyD: ['turn', -1], KeyE: ['turn', -1] };
     this.el.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === 'ArrowRight') this.step(1);
+      const h = hold[e.code];
+      if (h) {
+        if (this.still) h[0] === 'go' ? this.walk(h[1] * 0.7) : this.turn(h[1] * 0.25, 0);
+        else if (this.take()) this.walker.held[h[0]] = h[1];
+      } else if (e.key === 'ArrowRight') this.step(1);
       else if (e.key === 'ArrowLeft') this.step(-1);
-      else if (e.key === 'ArrowUp' || e.key === '+' || e.key === '=') this.walk(0.7);
-      else if (e.key === 'ArrowDown' || e.key === '-') this.walk(-0.7);
-      else if (e.code === 'KeyA' || e.code === 'KeyQ') this.turn(0.25, 0);
-      else if (e.code === 'KeyD' || e.code === 'KeyE') this.turn(-0.25, 0);
-      else if (e.code === 'KeyW') this.walk(0.7);
-      else if (e.code === 'KeyS') this.walk(-0.7);
+      else if (e.key === '+' || e.key === '=') this.walk(0.9);
+      else if (e.key === '-') this.walk(-0.9);
       else if (e.key === 'Enter' || e.key === ' ') this.focus >= 0 ? this.enterFocused() : this.step(1);
       else if (e.key === 'Escape') this.back();
       else return;
       e.preventDefault();
     }, o);
+    this.el.addEventListener('keyup', (e) => {
+      const h = hold[e.code];
+      if (h && this.walker.held[h[0]] === h[1]) this.walker.held[h[0]] = 0;
+    }, o);
+    this.el.addEventListener('blur', () => (this.walker.held = { go: 0, turn: 0 }), o);
+    this.el.addEventListener('webglcontextlost', (e) => (e.preventDefault(), (this.lost = true)), o);
+    this.el.addEventListener('webglcontextrestored', () => location.reload(), o);
     document.addEventListener('visibilitychange', () => !document.hidden && this.wake(), o);
   }
-  private ray = new THREE.Raycaster();
-  private hit(e: { clientX: number; clientY: number }) {
+  /** 눌린 곳의 사진이나 문. 세운 벽 뒤에 가린 것은 고르지 않는다 */
+  private hit(e: { clientX: number; clientY: number }): { frame?: number; gate?: number } | null {
+    const b = this.here;
+    if (!b || this.arriving) return null;
     const r = this.el.getBoundingClientRect();
-    this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.camera);
-    const h = this.ray.intersectObjects(this.frames.map((f) => f.print), false)[0];
-    return h ? this.frames.findIndex((f) => f.print === h.object) : -1;
+    this.ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), this.stage.camera);
+    const gates = [...this.gates].filter(([k]) => (k === this.room || k === this.room + 1) && this.rooms[k > this.room ? k : k - 1]);
+    const h = this.ray.intersectObjects<THREE.Mesh>([...b.hall.frames.map((f) => f.print), ...gates.flatMap(([, g]) => g.door.leaves)], false)[0];
+    if (!h) return null;
+    const c = this.stage.camera.position;
+    const k = Math.max(0, 1 - 0.12 / h.distance);
+    const end = { x: c.x + (h.point.x - c.x) * k, z: c.z + (h.point.z - c.z) * k };
+    if (this.boxes(b).some((o) => o.kind === 'wall' && crosses(c, end, o, 0))) return null;
+    const frame = b.hall.frames.findIndex((f) => f.print === h.object);
+    return frame >= 0 ? { frame } : { gate: gates.find(([, g]) => g.door.leaves.includes(h.object))![0] };
   }
 
   // ---------- 사진 올리고 내리기 ----------
-  private async fill(f: Frame, full: boolean) {
+  private async fill(b: Built, f: Frame, full: boolean) {
     if (full) f.state = 'full';
+    this.loading++;
     try {
       const bmp = await createImageBitmap(await f.piece.load(full), { imageOrientation: 'flipY' });
-      // 읽는 사이에 다른 방으로 갔으면 버린다
-      if (this.dead || !this.frames.includes(f) || (!full && f.state !== 'none')) return bmp.close();
+      // 읽는 사이에 방을 헐었거나 다시 작은 것으로 돌렸으면 버린다
+      if (this.dead || ![...this.built.values()].includes(b) || full !== (f.state === 'full')) return bmp.close();
       const t = new THREE.Texture(bmp);
       t.flipY = false;
       t.colorSpace = THREE.SRGBColorSpace;
       t.anisotropy = 8;
       t.needsUpdate = true;
-      this.drop(f);
-      f.print.material.map = t;
-      f.print.material.color.set('#fff');
-      f.print.material.needsUpdate = true;
+      drop(f);
+      f.print.material.uniforms.map!.value = t;
       if (!full) f.state = 'small';
       this.wake();
     } catch (e) {
       console.warn('[digital-memory] 사진을 걸지 못함', e);
+    } finally {
+      this.loading--;
+      if (!this.loading) this.wake();
     }
   }
-  private drop(f: Frame) {
-    const t = f.print.material.map;
-    if (!t) return;
-    (t.image as ImageBitmap | null)?.close?.();
-    t.dispose();
-    f.print.material.map = null;
+  /** 멈춰 섰을 때 화면에서 크게 보이는 사진만 큰 것으로 바꾼다 */
+  private sharpen() {
+    const b = this.here;
+    if (!b || this.walker.speed > 0.6 || this.trip || this.arriving) return;
+    const cam = this.stage.camera;
+    const sees = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    const p = new THREE.Vector3();
+    const near = b.hall.frames
+      .map((f, i) => {
+        p.copy(f.at).add(b.hall.group.position);
+        const d = p.distanceTo(cam.position);
+        const long = (Math.max(f.spot.w, f.spot.h) / d / (2 * this.lens)) * this.stage.height;
+        return { f, long: i === this.focus ? 1e5 : sees.intersectsSphere(new THREE.Sphere(p, 0.2)) ? long : 0 };
+      })
+      .filter((x) => x.long > 720)
+      .sort((a, c) => c.long - a.long)
+      .slice(0, SHARP);
+    for (const { f } of near) {
+      f.used = performance.now();
+      if (f.state === 'small') void this.fill(b, f, true);
+    }
+    const big = b.hall.frames.filter((f) => f.state === 'full' && !near.some((n) => n.f === f)).sort((a, c) => a.used - c.used);
+    for (const f of big.slice(0, Math.max(0, big.length + near.length - SHARP))) {
+      f.state = 'none';
+      void this.fill(b, f, false);
+    }
   }
 
+  // ---------- 그리기 ----------
   private wake() {
-    if (this.raf || this.dead) return;
+    clearTimeout(this.idle);
+    if (this.raf || this.dead || this.lost) return;
     this.last = performance.now();
     this.raf = requestAnimationFrame(this.tick);
   }
   private tick = (now: number) => {
     this.raf = 0;
-    if (this.dead) return;
-    const dt = Math.min(0.05, (now - this.last) / 1000) || 0.016;
+    if (this.dead || this.lost) return;
+    const gap = now - this.last;
+    const dt = clamp(gap / 1000, 0.001, 0.05);
     this.last = now;
-    const k = this.still ? 1 : 1 - Math.exp(-dt * 4.6);
-    // 반 바퀴를 넘으면 가까운 쪽으로 돈다
-    const full = Math.PI * 2;
-    this.pos.yaw += Math.round((this.goal.yaw - this.pos.yaw) / full) * full;
-    let rest = 0;
-    for (const a of ['x', 'y', 'z', 'yaw', 'pitch'] as const) {
-      const d = this.goal[a] - this.pos[a];
-      this.pos[a] += d * k;
-      rest = Math.max(rest, Math.abs(d));
+    // 문 앞은 방 밖이다. 걷기 시작하기 전에 움직이면 방 안으로 끌려 들어간다
+    let busy = this.intro && !this.intro.went ? false : this.walker.tick(dt, this.keep);
+    this.tell(dt);
+    this.cross();
+    if (this.intro && this.intro.t >= 0) busy = true;
+    if (this.trip) busy = true;
+    const up = this.focus >= 0 && !this.diving && !this.trip && this.stage.camera.aspect < 1 ? LIFT : 0;
+    if (!this.intro && this.stage.shift.y !== up) {
+      this.lift.step(up, dt);
+      if (this.still || Math.abs(this.lift.value - up) < 5e-4) this.lift.snap(up);
+      this.stage.shift = { x: 0, y: this.lift.value };
+      this.stage.aim();
+      busy = true;
     }
-    this.camera.position.set(this.pos.x, this.pos.y, this.pos.z);
-    this.camera.rotation.set(this.pos.pitch, this.pos.yaw, 0, 'YXZ');
-    const near = this.frames[this.focus];
-    if (near?.state === 'small' && rest < 0.3) void this.fill(near, true);
-    this.renderer.render(this.scene, this.camera);
-    if (this.diving && rest < 0.02 && near) {
+    // 문 앞까지 직접 걸어가면 문이 열린다
+    if (this.walker.held.go > 0 && !this.trip) this.approach();
+    for (const g of this.gates.values()) {
+      const a = [g.l.value, g.r.value];
+      g.l.step(g.want, dt);
+      g.r.step(g.want, dt);
+      if (Math.abs(g.l.value - g.want) < 1e-4) g.l.snap(g.want);
+      if (Math.abs(g.r.value - g.want) < 1e-4) g.r.snap(g.want);
+      g.door.set(g.l.value, g.r.value);
+      if (g.l.value !== a[0] || g.r.value !== a[1]) busy = true;
+    }
+    const b = this.here;
+    for (const x of this.built.values())
+      for (const f of x.hall.frames) {
+        const on = f.print.material.uniforms.on!;
+        if (!f.print.material.uniforms.map!.value || on.value === 1) continue;
+        on.value = this.still ? 1 : Math.min(1, on.value + dt * 2.2);
+        busy = true;
+      }
+    const near = this.focus >= 0 ? this.frames[this.focus] : undefined;
+    const close = this.diving ? 1 - smoothstep(0.05, 1.1, this.walker.left) : 0;
+    if (near) near.print.material.uniforms.pure!.value = close;
+    this.stage.pure = close;
+    b?.hall.clear(near && !this.trip ? Math.max(close, 1 - smoothstep(0.1, 1.6, this.walker.left) * 0.8 - 0.2) : 0);
+    const c = this.stage.camera;
+    const e = this.walker.eye;
+    c.position.set(e.x, e.y, e.z);
+    c.rotation.set(e.pitch, e.yaw, e.roll, 'YXZ');
+    this.sharpen();
+    this.stage.render();
+    this.count++;
+    if (busy && gap < 120) this.stage.pace(gap);
+    if (this.diving && !this.walker.walking && near) {
       this.diving = false;
       return this.onEnter(near.piece.id);
     }
-    if (rest > 0.001) this.raf = requestAnimationFrame(this.tick);
+    if (busy) this.raf = requestAnimationFrame(this.tick);
+    else if (b) this.rest(b);
   };
+  /** 멈춘 뒤에 할 일: 다 걸린 사진이 유리에 비치게 다시 찍고, 지나온 방을 헐고, 다음 방을 지어 둔다 */
+  private rest(b: Built) {
+    this.idle = window.setTimeout(() => {
+      if (this.dead || this.lost || this.raf || this.loading) return;
+      if (!b.settled) {
+        b.settled = true;
+        this.photograph(b);
+        return this.wake();
+      }
+      for (const i of this.built.keys()) if (Math.abs(i - this.room) > 1 || (i < this.room && this.built.size > 2)) this.demolish(i);
+      for (const k of this.gates.keys()) if (k < this.room || k > this.room + 1) this.unhinge(k);
+      for (const [i, x] of this.built) x.hall.group.visible = i === this.room;
+      const n = this.room + 1;
+      if (!this.coarse && !this.still && this.rooms[n] && !this.built.has(n)) this.beside(n);
+    }, 700);
+  }
+  private approach() {
+    const w = this.walker;
+    for (const [k, g] of this.gates) {
+      const ahead = k === this.room + 1;
+      if (!ahead && k !== this.room) continue;
+      const to = ahead ? k : k - 1;
+      if (!this.rooms[to] || Math.hypot(w.x - g.x, w.z - (g.z + (ahead ? DOOR.thick : 0))) > 1.15) continue;
+      if (Math.cos(w.heading) * (ahead ? 1 : -1) > 0.7) return this.goRoom(to);
+    }
+  }
   private resize() {
     const [w, h] = [this.el.clientWidth, this.el.clientHeight];
     if (!w || !h) return;
-    this.renderer.setSize(w, h, false);
-    const turned = this.camera.aspect > 1 !== w / h > 1;
-    this.camera.aspect = w / h;
-    // 세로로 긴 화면에서는 좌우가 좁아지지 않게 넓게 본다
-    this.camera.fov = w > h ? 58 : 74;
-    this.camera.updateProjectionMatrix();
-    if (this.focus >= 0) this.diving ? this.dive(this.focus) : this.look(this.focus);
-    else if (turned && this.room >= 0) {
-      this.enter();
-      Object.assign(this.pos, this.goal);
-    }
+    const before = this.stage.camera.aspect > 1;
+    this.stage.resize(w, h);
+    if (this.intro && this.intro.t < 0) {
+      const g = this.gates.get(this.room)!;
+      const s = stand(w / h);
+      Object.assign(this.intro, { far: s.z, shift: s.shift });
+      this.stage.shift = s.shift;
+      this.stage.aim();
+      this.walker.place({ x: g.x, z: g.z + s.z, yaw: 0, y: s.y });
+    } else if (this.focus >= 0 && !this.trip) this.diving ? this.look(this.focus, true) : this.jump(this.focus);
+    else if (before !== w / h > 1 && this.here && !this.trip && !this.intro) this.walker.place(this.view(this.here));
     this.wake();
   }
-  private clear() {
-    this.focus = -1;
-    this.frames.forEach((f) => this.drop(f));
-    this.frames = [];
-    this.trash.splice(0).forEach((x) => x.dispose());
-    this.hall.traverse((o) => o instanceof THREE.InstancedMesh && o.dispose());
-    this.hall.clear();
-  }
   stats() {
-    return { textures: this.renderer.info.memory.textures, geometries: this.renderer.info.memory.geometries, calls: this.renderer.info.render.calls, frames: this.frames.length, rooms: this.rooms.length, room: this.room, idle: !this.raf };
+    const i = this.stage.renderer.info;
+    return { textures: i.memory.textures, geometries: i.memory.geometries, calls: i.render.calls, triangles: i.render.triangles, frames: this.frames.length, rooms: this.rooms.length, room: this.room, drawn: this.count, pixels: `${this.el.width}x${this.el.height}`, idle: !this.raf };
   }
   dispose() {
     this.dead = true;
     clearTimeout(this.swap);
+    clearTimeout(this.idle);
     cancelAnimationFrame(this.raf);
     this.ctl.abort();
     this.ro.disconnect();
-    this.clear();
-    this.keep.forEach((s) => s.dispose());
-    this.renderer.dispose();
-    this.renderer.forceContextLoss();
+    this.raze();
+    this.matter.dispose();
+    this.baker.dispose();
+    this.stage.dispose();
   }
 }

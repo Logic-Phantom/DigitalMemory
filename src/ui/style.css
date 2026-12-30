@@ -298,35 +298,41 @@ details summary { cursor: pointer; min-height: 34px; align-content: center; }
 .choose [aria-pressed=true] .ph { outline: 4px solid var(--wood); outline-offset: -4px; }
 .choose [aria-pressed=true] .ph::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 4px var(--wood); }
 
-/* 갤러리: 화면 전체가 전시실이다 */
-.space { --bar: 58px; }
+/* 갤러리: 화면 전체가 전시실이고 머리말과 아래 막대는 그 위에 얹는다 */
+.space { --bar: 54px; --foot: 0px; }
 .space.empty { --bar: 0px; }
-.wall { position: relative; height: calc(100dvh - var(--head) - var(--bar)); min-height: 320px; overflow: hidden; background: #eeeeed; }
+.wall { position: fixed; inset: 0; overflow: hidden; background: #d9d6d0; }
 .wall canvas, .splat canvas, .walk > canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .wall canvas { transition: opacity .24s; }
 .wall canvas:focus-visible { outline-offset: -3px; }
-.gallerybar { display: flex; gap: 14px; align-items: center; height: var(--bar); padding: 0 var(--pad); }
+.gallerybar { position: fixed; inset: auto 0 var(--foot); display: flex; gap: 14px; align-items: center; height: var(--bar); padding: 0 var(--pad); }
 .gallerybar > :not(.rooms) { flex: none; }
 .gallerybar select { min-height: 36px; padding-block: 4px; background: none; }
 .rooms { position: relative; flex: 1; display: flex; gap: 4px 22px; overflow-x: auto; scrollbar-width: none; }
 .rooms button { flex: none; border: 0; background: none; padding: 4px 0; min-height: 40px; color: var(--mute); border-bottom: 2px solid transparent; }
 .rooms button small { margin-left: 6px; }
 .rooms [aria-current] { color: var(--ink); border-color: var(--wood); }
-.plate { position: absolute; left: var(--pad); bottom: 18px; max-width: min(460px, calc(100% - var(--pad) * 2)); color: #45484d; pointer-events: none; }
+.plate { position: absolute; left: var(--pad); bottom: calc(var(--foot) + var(--bar) + 16px); max-width: min(460px, calc(100% - var(--pad) * 2)); color: #45484d; pointer-events: none; }
 .plate > span { display: inline-block; padding: 5px 10px; background: rgb(255 255 255 / .82); border-radius: 2px; font-size: 14px; }
 /* 전시실은 어두운 테마에서도 밝으므로 그 위에 놓는 것도 밝은 색을 쓴다 */
-.wall :is(.plate, .moves, .welcome) { --paper: #fafafa; --raise: #fff; --ink: #18191b; --mute: #63666b; --line: #d3d5d8; color-scheme: light; }
+:is(.wall :is(.plate, .moves, .welcome), .space:not(.flat) .gallerybar, body:has(.space:not(.flat)) .top) { --paper: #fafafa; --raise: #fff; --ink: #18191b; --mute: #63666b; --line: #d3d5d8; color-scheme: light; color: var(--ink); }
+:is(.space:not(.flat) .gallerybar, body:has(.space:not(.flat)) .top) { background: rgb(251 250 247 / .84); }
+:is(.space:not(.flat) .gallerybar, .wall .plate, .wall .moves) { z-index: 2; }
+@media (min-width: 761px) { :is(.space:not(.flat) .gallerybar, body:has(.space:not(.flat)) .top) { background: rgb(251 250 247 / .7); backdrop-filter: blur(18px) saturate(1.3); } }
+/* 문을 열고 들어오는 동안에는 전시실만 보인다 */
+:is(.top, .gallerybar, .plate, .moves) { transition: opacity .9s; }
+.arriving :is(.top, .gallerybar, .plate, .moves, .welcome) { opacity: 0; visibility: hidden; }
 .space.flat .wall { color: var(--ink); }
 /* 전시 설명표 */
 .plate.card { display: flex; gap: 22px; align-items: center; padding: 12px 12px 12px 18px; background: #fff; color: #18191b; box-shadow: 0 1px 2px rgb(20 22 26 / .2), 0 10px 26px rgb(20 22 26 / .14); pointer-events: auto; }
 .plate b { display: block; font: 400 19px/1.35 var(--serif); }
 .plate div span { color: #63666b; font-size: 14px; }
 .plate .btn.primary { background: #18191b; border-color: #18191b; color: #fff; }
-.moves { position: absolute; right: var(--pad); bottom: 14px; display: flex; gap: 6px; }
+.moves { position: absolute; right: var(--pad); bottom: calc(var(--foot) + var(--bar) + 14px); display: flex; gap: 6px; }
 .moves :is(.btn, .ib) { height: 42px; background: rgb(255 255 255 / .9); color: #18191b; border: 1px solid #d3d5d8; }
 .moves :is(.btn, .ib):hover { background: #fff; }
-.welcome { position: absolute; left: var(--pad); bottom: clamp(24px, 9vh, 90px); max-width: min(440px, calc(100% - var(--pad) * 2)); display: grid; gap: 14px; padding: 24px 26px; background: #fff; color: #18191b; box-shadow: 0 1px 2px rgb(20 22 26 / .2), 0 14px 40px rgb(20 22 26 / .16); }
-.space.flat .wall { height: auto; background: none; padding: 20px var(--pad); }
+.welcome { position: absolute; left: var(--pad); bottom: calc(var(--foot) + clamp(24px, 9vh, 90px)); max-width: min(440px, calc(100% - var(--pad) * 2)); display: grid; gap: 14px; padding: 24px 26px; background: #fff; color: #18191b; box-shadow: 0 1px 2px rgb(20 22 26 / .2), 0 14px 40px rgb(20 22 26 / .16); }
+.space.flat .wall { position: static; background: none; padding: 20px var(--pad) 80px; }
 .space.flat .welcome { position: static; margin-top: 20px; }
 .spaces { padding-top: 26px; display: grid; gap: 14px; }
 .spacelist li { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--line); }
@@ -404,10 +410,10 @@ details summary { cursor: pointer; min-height: 34px; align-content: center; }
   dialog .toast { bottom: 20px; }
   .add .item { grid-template-columns: 1fr; }
   .add .item .ph { max-width: 220px; }
-  .wall { height: calc(100dvh - var(--head) - var(--bar) - 58px - env(safe-area-inset-bottom)); }
-  .plate { left: 12px; bottom: 66px; max-width: calc(100% - 24px); }
+  .space { --foot: calc(58px + env(safe-area-inset-bottom)); }
+  .plate { left: 12px; bottom: calc(var(--foot) + var(--bar) + 66px); max-width: calc(100% - 24px); }
   .plate.card { right: 12px; justify-content: space-between; }
-  .moves { right: 12px; bottom: 12px; }
+  .moves { right: 12px; bottom: calc(var(--foot) + var(--bar) + 12px); }
   .gallerybar { padding-inline: 12px; gap: 10px; overflow-x: auto; scrollbar-width: none; }
   .gallerybar .rooms { flex: 1 0 150px; }
   .gallerybar select { max-width: 116px; }
@@ -417,7 +423,3 @@ details summary { cursor: pointer; min-height: 34px; align-content: center; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
 
 @media (pointer: coarse) { .dropbox .mute { display: none; } }
-
-/* 문을 지나 막 들어온 순간 */
-.arrive::after { content: ''; position: fixed; inset: 0; z-index: 60; background: #fdfdfc; pointer-events: none; animation: arrive 1.1s .15s ease-out both; }
-@keyframes arrive { to { opacity: 0; visibility: hidden; } }
