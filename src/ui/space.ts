@@ -14,6 +14,7 @@ import { awake, button, confirm, dialog, fmtDate, h, iconButton, reduced, toast 
 import { nameOf, photo, placeOf, ratioOf, release, strip } from './photo';
 import { openAdd } from './add';
 import { setSequence } from './detail';
+import type { Doorway } from './doorway';
 import type { View } from './view';
 
 type By = 'all' | 'place' | 'album' | 'year' | 'tag' | 'person';
@@ -39,8 +40,11 @@ export function roomsOf(list: MemoryRecord[], by: By): { label: string; list: Me
 let standing: string | null = null;
 export const standAt = (id: string) => void (standing = id);
 
-/** 첫 화면: 내 사진을 건 전시실 */
-export function galleryView(): View {
+/**
+ * 첫 화면: 내 사진을 건 전시실
+ * @param door 암호 화면에서 막 들어왔으면 문 앞에서 시작한다
+ */
+export function galleryView(door: Doorway | null = null): View {
   const root = h('main', { class: 'space', tabIndex: -1 });
   let gallery: Gallery | null = null;
   let gone = false;
@@ -76,18 +80,19 @@ export function galleryView(): View {
     rooms.replaceChildren(...list.slice(0, 80).map((r, i) => h('button', { type: 'button', onclick: () => gallery?.goRoom(i) }, r.label, h('small', {}, `${r.list.length}점`))));
     const data: Room[] = list.map((r) => ({
       label: `${by} ${r.label}`,
-      pieces: r.list.map((m) => ({ id: m.id, ratio: ratioOf(m), load: (full) => bestFile(coverOf(m)!, full && coverOf(m)!.type === 'image' ? 'view' : 'thumb') })),
+      pieces: r.list.map((m) => ({ id: m.id, ratio: ratioOf(m), px: Math.max(coverOf(m)!.width, coverOf(m)!.height) || undefined, fav: m.isFavorite, load: (full) => bestFile(coverOf(m)!, full && coverOf(m)!.type === 'image' ? 'view' : 'thumb') })),
     }));
     if (!gallery) {
       const { Gallery } = await import('../engine/gallery');
       if (gone || gallery) return;
       try {
-        gallery = new Gallery(canvas, reduced());
+        gallery = new Gallery(canvas, reduced(), Boolean(door));
       } catch {
         // 3D 를 켤 수 없는 브라우저에서는 방마다 사진 줄로 보여 준다
         root.classList.add('flat');
         stage.replaceChildren(h('p', { class: 'mute' }, '이 브라우저에서는 3D 화면을 켤 수 없어 방별 목록으로 보여 줍니다.'), ...list.slice(0, 30).map((r) => h('section', {}, h('h2', {}, r.label), strip(r.list))), welcome);
         rooms.replaceChildren();
+        void leaveDoor(false);
         return;
       }
       gallery.onOpen = (id) => (location.hash = `#/m/${id}`);
@@ -108,6 +113,18 @@ export function galleryView(): View {
     drawLabel(focused);
     gallery.setRooms(data, focused ?? undefined);
     rooms.children[gallery.stats().room]?.setAttribute('aria-current', 'true');
+    if (door) await leaveDoor(true);
+  }
+  /** 암호 화면의 문을 이어받아 연다 */
+  async function leaveDoor(walk: boolean) {
+    const d = door;
+    door = null;
+    if (!d) return;
+    if (!walk || !gallery) return void d.through();
+    await gallery.ready();
+    await d.handover();
+    await gallery.open();
+    document.body.classList.remove('arriving');
   }
 
   stage.append(canvas, label, moves, welcome);
@@ -122,6 +139,7 @@ export function galleryView(): View {
     },
     destroy: () => {
       gone = true;
+      document.body.classList.remove('arriving');
       off();
       gallery?.dispose();
       release(root);

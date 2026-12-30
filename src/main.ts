@@ -9,6 +9,7 @@ import { applyTheme, home } from './data/settings';
 import { openAdd, resumeGoogle, watchDrops } from './ui/add';
 import { openDetail, setSequence, type Detail } from './ui/detail';
 import { button, h, icon, toast } from './ui/dom';
+import { takeDoor, type Doorway } from './ui/doorway';
 import { start as drawWaiting } from './ui/drawing';
 import { runMigration } from './ui/migration';
 import { groupView, groupsView } from './ui/groups';
@@ -41,6 +42,13 @@ const decode = (s: string) => {
     return s;
   }
 };
+/** 암호 화면에서 막 들어왔으면 첫 화면이 문을 이어받는다 */
+let door: Doorway | null = null;
+const passDoor = () => {
+  const d = door;
+  door = null;
+  return d;
+};
 function make(path: string[]): View {
   switch (path[0]) {
     case 'space':
@@ -68,7 +76,7 @@ function make(path: string[]): View {
     case 'walk':
       return walkView(path[1]);
     default:
-      return home() === 'archive' ? timeline(true) : galleryView();
+      return home() === 'archive' ? timeline(true) : galleryView(passDoor());
   }
 }
 
@@ -132,18 +140,17 @@ async function start() {
     await load();
   } catch (e) {
     host.replaceChildren(h('main', { class: 'sheet' }, h('h1', {}, '저장소를 열 수 없습니다'), h('p', {}, explain(e))));
+    void takeDoor()?.through();
     return;
   }
   // 이전 버전의 기억을 먼저 옮겨야 첫 화면이 비어 보이지 않는다
   await runMigration();
   await backfillDerived().catch((e) => console.warn('[digital-memory] AI 결과의 출처를 적지 못함', e));
   if (import.meta.env.DEV) Object.assign(window, { __dm: { openAdd, repo: await import('./data/repo') } });
-  // 암호 화면의 문을 지나 들어왔으면 그 빛에서 이어지듯 밝아진다(door.html)
-  if (sessionStorage.getItem('dm.enter')) {
-    sessionStorage.removeItem('dm.enter');
-    document.body.classList.add('arrive');
-  }
+  door = takeDoor();
   route();
+  // 전시실이 아닌 화면으로 왔으면 문은 스스로 열린다
+  void passDoor()?.through();
   watchDrops();
   resumeGoogle();
   drawWaiting();
